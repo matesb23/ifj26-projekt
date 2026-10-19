@@ -28,6 +28,10 @@ typedef struct token{
     int line_number;
 }token_t;
 
+void lexer_init();
+
+void lexer_free();
+
 token_t get_next_token();
 
 #endif

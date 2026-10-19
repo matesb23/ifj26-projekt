@@ -1,0 +1,3 @@
+def define_func
+Int Integer
+if iffy

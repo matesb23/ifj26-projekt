@@ -2,6 +2,7 @@
 #define DYN_STR_H
 
 #include <stdbool.h>
+#include <stdio.h>
 
 //dynamický řetezec
 typedef struct dynamic_string{

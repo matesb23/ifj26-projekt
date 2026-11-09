@@ -137,6 +137,26 @@ token_t get_next_token(){
                     token.line_number = line_counter;
                     return token;
                 }
+                else if (c == '(') {
+                    token.type = TOKEN_LEFT_PAREN;
+                    token.line_number = line_counter;
+                    return token;
+                }
+                else if (c == ')') {
+                    token.type = TOKEN_RIGHT_PAREN;
+                    token.line_number = line_counter;
+                    return token;
+                }
+                else if (c == ':') {
+                    token.type = TOKEN_COLON;
+                    token.line_number = line_counter;
+                    return token;
+                }
+                else if (c == ',') {
+                    token.type = TOKEN_COMMA;
+                    token.line_number = line_counter;
+                    return token;
+                }
                 break;
 
             //identifikátory
@@ -190,6 +210,9 @@ token_t get_next_token(){
                     }
                     else if(strcmp(token_buffer->text, "val") == 0){
                         token.type = TOKEN_VAL;
+                    }
+                    else if (strcmp(token_buffer->text, "end") == 0){
+                        token.type = TOKEN_END;
                     }
                     //není klíčové slovo => název proměnné či funkce
                     else{

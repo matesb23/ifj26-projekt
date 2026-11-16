@@ -17,7 +17,7 @@ typedef enum{
     //názvy
     TOKEN_IDENTIFIER,
     //speciální značky
-    TOKEN_EOF,
+    TOKEN_EOF, TOKEN_MAIN_ANNOTATION, 
     //errory
     TOKEN_ERROR_LEXICAL,
     //odsazení

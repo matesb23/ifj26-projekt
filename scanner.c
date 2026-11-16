@@ -209,6 +209,24 @@ token_t get_next_token(){
                     is_at_line_start = false;
                     return token;
                 }
+                else if(c == '@'){
+                    int m = fgetc(stdin);
+                    int a = fgetc(stdin);
+                    int i = fgetc(stdin);
+                    int n = fgetc(stdin);
+
+                    if(m == 'm' && a == 'a' && i == 'i' && n == 'n'){
+                        token.type = TOKEN_MAIN_ANNOTATION;
+                        token.line_number = line_counter;
+                        is_at_line_start = false;
+                        return token;
+                    }
+                    else{
+                        token.type = TOKEN_ERROR_LEXICAL;
+                        token.line_number = line_counter;
+                        return token;
+                    }
+                }
                 break;
 
             //odsazení

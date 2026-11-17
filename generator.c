@@ -1,16 +1,21 @@
 /*
  * Projekt: Překladač jazyka IFJ26
  * Soubor:  generator.c
- * Popis:   Generátor kódu IFJcode26. Procházíme AST do hloubky (DFS):
- *          u výrazu nejdřív levý a pravý podstrom, pak teprve operátor,
- *          takže výsledek každého podvýrazu skončí na datovém zásobníku.
+ * Popis:   Generator kódu IFJcode26. Pruchod AST do hloubky (DFS):
+ *          u vyrazu nejdrvv levy a pravy podstrom, pak operator,
+ *          takze vysledek kazdeho podvyrazu skonci na datovém zzsobniku.
  * Autoři:  xbalcam00, Matěj Balcar
  *
- * Domluvené konvence:
- *  - hodnota výrazu je vždy na vrcholu datového zásobníku (PUSHS/ADDS/...)
- *  - volání funkce: volající dá argumenty na zásobník zleva doprava a CALL,
- *    funkce si je přendá do parametrů a výsledek nechá na zásobníku
- *  - lokální proměnné jsou v LF
+ * Domluvene konvence:
+ *  - hodnota vyrazu je vzdy na vrcholu datoveho zasobniku
+ *  - zasobnik: vyraz nechá na zasobniku presne jednu hodnotu navic,
+ *    prikaz nechá zasobnik beze zmeny (kolik push, tolik pop)
+ *  - volani funkce: volajici pushne argumenty zleva doprava a da CALL,
+ *    funkce si je popne do parametru a vysledek necha na zasobniku
+ *  - lokalni promenne jsou v LF, pomocne tmp1-tmp5 v GF
+ *  - navesti: kazde musi byt unikatni, proto ma cislo z label_count
+ *  - vyhodnoceni: vyraz se vyhodnoti vzdy, i kdyz se jeho hodnota
+ *    zahodi, protoze muze mit vedlejsi ucinky
  */
 #include "generator.h"
 
@@ -18,7 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* počítadlo pro unikátní návěští (if/else, cykly, ...) */
+// pocitadlo pro navesti - cykly atd
 static int label_count = 0;
 
 // funkce, kterou prave generujeme - potrebuje ji return, aby vedel, kam skocit
@@ -28,11 +33,13 @@ static void gen_expr(ast_expr_t *e);
 static void gen_statements(ast_stmt_t *s);
 
 
-/* Vypíše řetězcovou konstantu ve formátu IFJcode26 (bez odřádkování).
- * Podle specifikace (7.3) se znaky s kódem 0-32, 35 (#) a 92 (\) musí
- * zapsat jako \xyz, kde xyz je třímístný dekadický kód znaku. */
+// vypise retezec jako konstantu IFJcode26 (string@...)
+// mezery, konce radku a jine znaky s kodem 0-32, dale # (35) a \ (92)
+// by rozbily radek s instrukci, takze se podle specifikace (7.3)
+// zapisuji jako \ + trimistny desitkovy kod, napr. mezera -> \032
 static void print_string_const(const char *s) {
     printf("string@");
+    // provedeme pretypovani na unsigned char, znaky s ascii vyssi nez 127 potrebujeme ponechat kladne
     for (const unsigned char *p = (const unsigned char *)s; *p != '\0'; p++) {
         if (*p <= 32 || *p == 35 || *p == 92) {
             printf("\\%03d", *p);
@@ -43,30 +50,34 @@ static void print_string_const(const char *s) {
 }
 
 
-/* Volání vestavěné funkce print - hodnotu vypíšeme přes pomocnou proměnnou */
+// volani vestavene funkce print, hodnotu vypiseme pres promennou
 static void gen_print(ast_expr_t *arg) {
+    // musime zkusit generovat i pripadny prikaz co se muze "schovavat" uvnitr Unit - proto gen_expr
+    // napr def pozdrav(): Unit = print("ahoj")
+    // print(pozdrav()) -> musi vypsat "ahoj()"
     gen_expr(arg);
-    printf("POPS GF@tmp1\n");
+    printf("POPS GF@tmp1\n"); 
     if (arg->type == AT_UNIT) {
-        /* Unit je v kódu nil, ale WRITE by vypsal "nil" - print má vypsat "()" */
+        // print ma vypsat (), write by hodnotu nil vypsal jako nil
         printf("WRITE string@()\n");
     } else {
         printf("WRITE GF@tmp1\n");
     }
 }
 
-/* readInt/readDouble/readLine: READ vrací při chybě nebo EOF nil,
- * vestavěné funkce ale musí vrátit výchozí hodnotu (0, 0.0, "") */
+// read pri chybe nebo eof vraci nil
+// vestavene funkce ale musi vratit vychozi hodnotu (0, 0.0, "")
+// mohli bychom pak mit int = nil -> problem
 static void gen_read(const char *type, const char *default_value) {
     int label = label_count++;
     printf("READ GF@tmp1 %s\n", type);
     printf("JUMPIFNEQ $read_ok_%d GF@tmp1 nil@nil\n", label);
     printf("MOVE GF@tmp1 %s\n", default_value);
     printf("LABEL $read_ok_%d\n", label);
-    printf("PUSHS GF@tmp1\n");   /* výsledek na zásobník jako u každého výrazu */
+    printf("PUSHS GF@tmp1\n");   // vysledek na zasobnik
 }
 
-/* Volání funkce: vestavěné vygenerujeme přímo, uživatelské přes CALL */
+// vestavene funkce generuje primo, uzivatelske pres call
 static void gen_call(ast_expr_t *e) {
     const char *name = e->as.call.name;
 
@@ -91,7 +102,7 @@ static void gen_call(ast_expr_t *e) {
     }
     if (strcmp(name, "chr") == 0) {
         gen_expr(e->as.call.args[0]);
-        printf("INT2CHARS\n");          /* mimo 0-127 skončí interpret chybou sám */
+        printf("INT2CHARS\n");       // mimo 0-127 skonci interpret chybou sam
         return;
     }
     if (strcmp(name, "toInt") == 0) {
@@ -110,19 +121,19 @@ static void gen_call(ast_expr_t *e) {
             printf("POPS GF@tmp1\n");
             printf("PUSHS string@()\n");
         }
-        /* String už je řetězec, nic se nedělá */
+        // string uz je retezec, nic jineho se nedela
         return;
     }
     if (strcmp(name, "ord") == 0) {
         int label = label_count++;
         gen_expr(e->as.call.args[0]);
         gen_expr(e->as.call.args[1]);
-        printf("POPS GF@tmp2\n");                    /* index */
-        printf("POPS GF@tmp1\n");                    /* řetězec */
+        printf("POPS GF@tmp2\n");                    // index 
+        printf("POPS GF@tmp1\n");                    // řetězec 
         printf("STRLEN GF@tmp3 GF@tmp1\n");
-        printf("LT GF@tmp4 GF@tmp2 int@0\n");        /* index < 0 ? */
+        printf("LT GF@tmp4 GF@tmp2 int@0\n");        // index < 0 ? 
         printf("JUMPIFEQ $ord_bad_%d GF@tmp4 bool@true\n", label);
-        printf("LT GF@tmp4 GF@tmp2 GF@tmp3\n");      /* index < délka ? */
+        printf("LT GF@tmp4 GF@tmp2 GF@tmp3\n");      // index < délka ? 
         printf("JUMPIFEQ $ord_bad_%d GF@tmp4 bool@false\n", label);
         printf("STRI2INT GF@tmp5 GF@tmp1 GF@tmp2\n");
         printf("JUMP $ord_end_%d\n", label);
@@ -137,23 +148,23 @@ static void gen_call(ast_expr_t *e) {
         gen_expr(e->as.call.args[0]);
         gen_expr(e->as.call.args[1]);
         gen_expr(e->as.call.args[2]);
-        printf("POPS GF@tmp3\n");                    /* end */
-        printf("POPS GF@tmp2\n");                    /* start */
-        printf("POPS GF@tmp1\n");                    /* řetězec */
+        printf("POPS GF@tmp3\n");                    // end 
+        printf("POPS GF@tmp2\n");                    // start 
+        printf("POPS GF@tmp1\n");                    // řetězec 
         printf("STRLEN GF@tmp4 GF@tmp1\n");
-        /* kontroly mezí ze specifikace -> chyba 40 */
+        // kontroly mezi ze specifikace -> chyba 40 
         printf("LT GF@tmp5 GF@tmp2 int@0\n");
-        printf("JUMPIFEQ $err40 GF@tmp5 bool@true\n");    /* start < 0 */
+        printf("JUMPIFEQ $err40 GF@tmp5 bool@true\n");    // start < 0 
         printf("LT GF@tmp5 GF@tmp3 int@0\n");
-        printf("JUMPIFEQ $err40 GF@tmp5 bool@true\n");    /* end < 0 */
+        printf("JUMPIFEQ $err40 GF@tmp5 bool@true\n");    // end < 0 
         printf("GT GF@tmp5 GF@tmp2 GF@tmp3\n");
-        printf("JUMPIFEQ $err40 GF@tmp5 bool@true\n");    /* start > end */
+        printf("JUMPIFEQ $err40 GF@tmp5 bool@true\n");    // start > end 
         printf("LT GF@tmp5 GF@tmp2 GF@tmp4\n");
-        printf("JUMPIFEQ $err40 GF@tmp5 bool@false\n");   /* start >= délka */
+        printf("JUMPIFEQ $err40 GF@tmp5 bool@false\n");   // start >= délka 
         printf("GT GF@tmp5 GF@tmp3 GF@tmp4\n");
-        printf("JUMPIFEQ $err40 GF@tmp5 bool@true\n");    /* end > délka */
-        /* poskládání podřetězce znak po znaku */
-        printf("MOVE GF@tmp4 string@\n");                 /* výsledek */
+        printf("JUMPIFEQ $err40 GF@tmp5 bool@true\n");    // end > délka 
+        // poskladani retezce znak po znaku
+        printf("MOVE GF@tmp4 string@\n");                 // vysledek 
         printf("LABEL $substr_loop_%d\n", label);
         printf("JUMPIFEQ $substr_end_%d GF@tmp2 GF@tmp3\n", label);
         printf("GETCHAR GF@tmp5 GF@tmp1 GF@tmp2\n");
@@ -171,7 +182,7 @@ static void gen_call(ast_expr_t *e) {
 }
 
 
-/* Vygeneruje výraz tak, aby jeho hodnota zůstala na vrcholu zásobníku */
+// generuje vyraz a jeho hodnota zustava na vrcholu zasobniku
 static void gen_expr(ast_expr_t *e) {
     switch (e->kind) {
     case EXPR_INT:
@@ -179,35 +190,38 @@ static void gen_expr(ast_expr_t *e) {
         break;
 
     case EXPR_VAR:
-        /* TODO: unikátní jména - zatím předpokládáme, že se jména neopakují */
+        // TODO: unikatni jmena, zatim neresime jestli se opakuji 
         printf("PUSHS LF@%s\n", e->as.var_name);
         break;
 
     case EXPR_DOUBLE:
-        /* specifikace (7.3): float konstanty zapisovat přes %a */
+        // specifikace (7.3): float konstanty zapisovat přes %a 
         printf("PUSHS float@%a\n", e->as.double_val);
         break;
 
     case EXPR_STRING:
+        // retezec nejde vypsat primo pres %s - mezera, novy radek, # a \
+        // by rozbily radek s instrukci, proto ho vypise print_string_const
+        // znak po znaku a tyhle znaky prevede na \xyz
         printf("PUSHS ");
         print_string_const(e->as.str_val);
         printf("\n");
         break;
 
     case EXPR_UNIT:
-        /* hodnota () typu Unit je v IFJcode26 nil */
+        // hodnota () typu Unit je v IFJcode26 nil 
         printf("PUSHS nil@nil\n");
         break;
 
     case EXPR_BINARY:
-        /* nejdřív oba podstromy (DFS zleva), pak instrukce operátoru */
+        // prvne oba podstromy zleva (DFS), pak instrukce operatoru
         gen_expr(e->as.binary.lhs);
         gen_expr(e->as.binary.rhs);
         switch (e->as.binary.op) {
             case OP_ADD: printf("ADDS\n"); break;
             case OP_SUB: printf("SUBS\n"); break;
             case OP_MUL: printf("MULS\n"); break;
-            case OP_DIV: printf("IDIVS\n"); break; /* TODO: DIVS pro Double */
+            case OP_DIV: printf("IDIVS\n"); break; // TODO: podle typu operandu IDIVS/DIVS, int operand prevest INT2FLOATS
             case OP_LT:  printf("LTS\n"); break;
             case OP_GT:  printf("GTS\n"); break;
             case OP_EQ:  printf("EQS\n"); break;
@@ -220,37 +234,40 @@ static void gen_expr(ast_expr_t *e) {
     }
 }
 
-/* Jeden příkaz */
+// generujeme jeden prikaz
 static void gen_statement(ast_stmt_t *s) {
     switch (s->kind) {
     case STMT_VARDEF:
-        /* TODO: DEFVAR uvnitř while by při druhé iteraci spadl (chyba 52),
-         * až budeme mít cykly, musí se DEFVARy přesunout na začátek funkce */
+        // TODO: DEFVAR uvnitr while by ve druhi iteraci spadl (chyba 52 redefinice), DEFVARY musi byt na zacatku funkce az budeme mit cykly
+        // spadne s chybou protoze nedokaze inicializovat novou promennou s jmenem uz existujici promenne
         printf("DEFVAR LF@%s\n", s->as.vardef.var.name);
         gen_expr(s->as.vardef.init);
+        // musime vzdy nechat zasobnik jako predtim a ulozit hodnotu do promenne
         printf("POPS LF@%s\n", s->as.vardef.var.name);
         break;
 
     case STMT_EXPR:
-        /* print zatím umíme jen jako samostatný příkaz */
+        // print je vestavena funkce bez vlastniho navesti a nic nevraci na zasobnik,
+        // proto ji nejde vygenerovat jako ostatni volani (CALL + POPS) a ma vlastni vetev
         if (s->as.expr->kind == EXPR_CALL &&
             strcmp(s->as.expr->as.call.name, "print") == 0) {
             gen_print(s->as.expr->as.call.args[0]);
         } else {
             gen_expr(s->as.expr);
-            printf("POPS GF@tmp1\n"); /* hodnotu zahodíme */
+            // vyraz musime ze zasobniku odstranit, aby nenarusil dalsi prikazy
+            printf("POPS GF@tmp1\n"); 
         }
         break;
 
     case STMT_IF: {
-        /* vidím uzel IF -> podívám se na podmínku (levý potomek),
-         * z té udělám skok, pak návěští pro then a else větev */
+        // vidim if uzel - podminka v levem potomkovi
         int label = label_count++;
         gen_expr(s->as.branch.cond);
-        printf("PUSHS bool@false\n");
-        printf("JUMPIFEQS $else_%d\n", label); /* podmínka neplatí -> else */
-        gen_statements(s->as.branch.then_body);
-        printf("JUMP $endif_%d\n", label);
+        printf("PUSHS bool@false\n"); // operand pro jumpifeqs 
+        printf("JUMPIFEQS $else_%d\n", label); // podmínka neplati -> else 
+        gen_statements(s->as.branch.then_body); // podminka if plati, konam prikazy
+        printf("JUMP $endif_%d\n", label); // preskocim za else vetev
+        // else vetev
         printf("LABEL $else_%d\n", label);
         if (s->as.branch.else_body != NULL) {
             gen_statements(s->as.branch.else_body);
@@ -260,11 +277,12 @@ static void gen_statement(ast_stmt_t *s) {
     }
     case STMT_RETURN:
         if (current_func->ret_type == AT_UNIT) {
-            // Unit funkce: vyraz se vyhodnoti (muze mit vedlejsi efekt), ale vraci se ()
+            // Unit funkce: vyraz se vyhodnoti (muze mit vedlejsi efekt)
             if (s->as.expr != NULL) {
                 gen_expr(s->as.expr);
                 printf("POPS GF@tmp1\n");
             }
+            // na zasobnik musime vratit nil, kazde volani musi nechavat jednu hodnotu na zasobniku
             printf("PUSHS nil@nil\n");
         } else {
             // navratova hodnota zustane na zasobniku pro volajiciho

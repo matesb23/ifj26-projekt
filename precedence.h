@@ -5,4 +5,7 @@
 
 // Bude vracet postfix
 const char *get_postfix_result(void);
+
+void parse_expr(void);
+
 #endif

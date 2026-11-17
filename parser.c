@@ -9,12 +9,17 @@
 static token_t current_token;
 static htab_t *global_symtable = NULL;
 
-_Noreturn void syntax_error(void) {
-    fprintf(stderr, "Syntax Error on Line %d!\n", current_token.line_number);
+
+_Noreturn void cleanup(){
     lexer_free();
     if (global_symtable != NULL) {
         htab_free(global_symtable);
     }
+}
+
+_Noreturn void syntax_error(void) {
+    fprintf(stderr, "Syntax Error on Line %d!\n", current_token.line_number);
+    cleanup();
     exit(2); // Return 2
 }
 
@@ -22,10 +27,7 @@ static void next_token(void) {
     current_token = get_next_token();
     if (current_token.type == TOKEN_ERROR_LEXICAL) {
         fprintf(stderr, "Lexical Error on Line %d!\n", current_token.line_number);
-        lexer_free();
-        if (global_symtable != NULL) {
-            htab_free(global_symtable);
-        }
+        cleanup();
         exit(1); // Return 1
     }
 }
@@ -79,8 +81,7 @@ bool parse(void) {
         syntax_error();
     }
 
-    htab_free(global_symtable);
-    lexer_free();
+    cleanup();
     return true;
 }
 

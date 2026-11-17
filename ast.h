@@ -28,7 +28,10 @@ typedef enum {
     OP_LT,  /* <  */
     OP_GT,  /* >  */
     OP_EQ,  /* == */
-    /* TODO: <=, >=, !=, unární minus */
+    OP_LE,  /* <= */
+    OP_GE,  /* >= */
+    OP_NE,  /* != */
+    OP_UN_MINUS /* unární minus */
 } ast_op_t;
 
 typedef struct ast_expr ast_expr_t;
@@ -48,14 +51,18 @@ typedef enum {
     EXPR_VAR,    /* použití proměnné, např. ID x */
     EXPR_BINARY, /* binární operace, např. BINOP * */
     EXPR_CALL,   /* volání funkce, např. CALL add */
-    /* TODO: EXPR_DOUBLE, EXPR_STRING */
+    EXPR_DOUBLE,  /* desetinný literál, např. DOUBLE 3.14 */
+    EXPR_STRING   /* řetězcový literál, např. STRING "hello" */
 } expr_kind_t;
 
 struct ast_expr {
     expr_kind_t kind;
+    ast_type_t type; /* typ výrazu, určený sémantikou */
     union {
         long long int_val; /* EXPR_INT */
         char *var_name;    /* EXPR_VAR */
+        double double_val; /* EXPR_DOUBLE */
+        char *string_val;  /* EXPR_STRING */
         struct {
             ast_op_t op;
             ast_expr_t *lhs; /* levý potomek */
@@ -74,7 +81,10 @@ typedef enum {
     STMT_VARDEF, /* val x = ... / var x = ... */
     STMT_EXPR,   /* samostatný výraz (typicky volání) */
     STMT_IF,     /* if ... else ... */
-    /* TODO: STMT_ASSIGN, STMT_WHILE, STMT_RETURN */
+    STMT_ASSIGN, /* přiřazení, např. x = 5 */
+    STMT_WHILE,  /* while ... */
+    STMT_RETURN  /* return ... */
+
 } stmt_kind_t;
 
 struct ast_stmt {

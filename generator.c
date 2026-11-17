@@ -31,14 +31,121 @@ static void gen_print(ast_expr_t *arg) {
     printf("WRITE GF@tmp1\n");
 }
 
-/* Volání funkce: argumenty na zásobník zleva doprava, pak CALL */
+/* readInt/readDouble/readLine: READ vrací při chybě nebo EOF nil,
+ * vestavěné funkce ale musí vrátit výchozí hodnotu (0, 0.0, "") */
+static void gen_read(const char *type, const char *default_value) {
+    int label = label_count++;
+    printf("READ GF@tmp1 %s\n", type);
+    printf("JUMPIFNEQ $read_ok_%d GF@tmp1 nil@nil\n", label);
+    printf("MOVE GF@tmp1 %s\n", default_value);
+    printf("LABEL $read_ok_%d\n", label);
+    printf("PUSHS GF@tmp1\n");   /* výsledek na zásobník jako u každého výrazu */
+}
+
+/* Volání funkce: vestavěné vygenerujeme přímo, uživatelské přes CALL */
 static void gen_call(ast_expr_t *e) {
+    const char *name = e->as.call.name;
+
+    if (strcmp(name, "readInt") == 0) {
+        gen_read("int", "int@0");
+        return;
+    }
+    if (strcmp(name, "readDouble") == 0) {
+        gen_read("float", "float@0x0p+0");
+        return;
+    }
+    if (strcmp(name, "readLine") == 0) {
+        gen_read("string", "string@");
+        return;
+    }
+ if (strcmp(name, "strLength") == 0) {
+        gen_expr(e->as.call.args[0]);
+        printf("POPS GF@tmp1\n");
+        printf("STRLEN GF@tmp2 GF@tmp1\n");
+        printf("PUSHS GF@tmp2\n");
+        return;
+    }
+    if (strcmp(name, "chr") == 0) {
+        gen_expr(e->as.call.args[0]);
+        printf("INT2CHARS\n");          /* mimo 0-127 skončí interpret chybou sám */
+        return;
+    }
+    if (strcmp(name, "toInt") == 0) {
+        gen_expr(e->as.call.args[0]);
+        printf("FLOAT2INTS\n");
+        return;
+    }
+    if (strcmp(name, "toStr") == 0) {
+        ast_expr_t *arg = e->as.call.args[0];
+        gen_expr(arg);
+        if (arg->type == AT_INT) {
+            printf("INT2STRS\n");
+        } else if (arg->type == AT_DOUBLE) {
+            printf("FLOAT2STRS\n");
+        } else if (arg->type == AT_UNIT) {
+            printf("POPS GF@tmp1\n");
+            printf("PUSHS string@()\n");
+        }
+        /* String už je řetězec, nic se nedělá */
+        return;
+    }
+    if (strcmp(name, "ord") == 0) {
+        int label = label_count++;
+        gen_expr(e->as.call.args[0]);
+        gen_expr(e->as.call.args[1]);
+        printf("POPS GF@tmp2\n");                    /* index */
+        printf("POPS GF@tmp1\n");                    /* řetězec */
+        printf("STRLEN GF@tmp3 GF@tmp1\n");
+        printf("LT GF@tmp4 GF@tmp2 int@0\n");        /* index < 0 ? */
+        printf("JUMPIFEQ $ord_bad_%d GF@tmp4 bool@true\n", label);
+        printf("LT GF@tmp4 GF@tmp2 GF@tmp3\n");      /* index < délka ? */
+        printf("JUMPIFEQ $ord_bad_%d GF@tmp4 bool@false\n", label);
+        printf("STRI2INT GF@tmp5 GF@tmp1 GF@tmp2\n");
+        printf("JUMP $ord_end_%d\n", label);
+        printf("LABEL $ord_bad_%d\n", label);
+        printf("MOVE GF@tmp5 int@-1\n");
+        printf("LABEL $ord_end_%d\n", label);
+        printf("PUSHS GF@tmp5\n");
+        return;
+    }
+    if (strcmp(name, "subStr") == 0) {
+        int label = label_count++;
+        gen_expr(e->as.call.args[0]);
+        gen_expr(e->as.call.args[1]);
+        gen_expr(e->as.call.args[2]);
+        printf("POPS GF@tmp3\n");                    /* end */
+        printf("POPS GF@tmp2\n");                    /* start */
+        printf("POPS GF@tmp1\n");                    /* řetězec */
+        printf("STRLEN GF@tmp4 GF@tmp1\n");
+        /* kontroly mezí ze specifikace -> chyba 40 */
+        printf("LT GF@tmp5 GF@tmp2 int@0\n");
+        printf("JUMPIFEQ $err40 GF@tmp5 bool@true\n");    /* start < 0 */
+        printf("LT GF@tmp5 GF@tmp3 int@0\n");
+        printf("JUMPIFEQ $err40 GF@tmp5 bool@true\n");    /* end < 0 */
+        printf("GT GF@tmp5 GF@tmp2 GF@tmp3\n");
+        printf("JUMPIFEQ $err40 GF@tmp5 bool@true\n");    /* start > end */
+        printf("LT GF@tmp5 GF@tmp2 GF@tmp4\n");
+        printf("JUMPIFEQ $err40 GF@tmp5 bool@false\n");   /* start >= délka */
+        printf("GT GF@tmp5 GF@tmp3 GF@tmp4\n");
+        printf("JUMPIFEQ $err40 GF@tmp5 bool@true\n");    /* end > délka */
+        /* poskládání podřetězce znak po znaku */
+        printf("MOVE GF@tmp4 string@\n");                 /* výsledek */
+        printf("LABEL $substr_loop_%d\n", label);
+        printf("JUMPIFEQ $substr_end_%d GF@tmp2 GF@tmp3\n", label);
+        printf("GETCHAR GF@tmp5 GF@tmp1 GF@tmp2\n");
+        printf("CONCAT GF@tmp4 GF@tmp4 GF@tmp5\n");
+        printf("ADD GF@tmp2 GF@tmp2 int@1\n");
+        printf("JUMP $substr_loop_%d\n", label);
+        printf("LABEL $substr_end_%d\n", label);
+        printf("PUSHS GF@tmp4\n");
+        return;
+    }
     for (size_t i = 0; i < e->as.call.argc; i++) {
         gen_expr(e->as.call.args[i]);
     }
-    printf("CALL $fn_%s\n", e->as.call.name);
-    /* TODO: ostatní vestavěné funkce (readInt, strLength, ...) */
+    printf("CALL $fn_%s\n", name);
 }
+
 
 /* Vygeneruje výraz tak, aby jeho hodnota zůstala na vrcholu zásobníku */
 static void gen_expr(ast_expr_t *e) {
@@ -57,13 +164,13 @@ static void gen_expr(ast_expr_t *e) {
         gen_expr(e->as.binary.lhs);
         gen_expr(e->as.binary.rhs);
         switch (e->as.binary.op) {
-        case OP_ADD: printf("ADDS\n"); break;
-        case OP_SUB: printf("SUBS\n"); break;
-        case OP_MUL: printf("MULS\n"); break;
-        case OP_DIV: printf("IDIVS\n"); break; /* TODO: DIVS pro Double */
-        case OP_LT:  printf("LTS\n"); break;
-        case OP_GT:  printf("GTS\n"); break;
-        case OP_EQ:  printf("EQS\n"); break;
+            case OP_ADD: printf("ADDS\n"); break;
+            case OP_SUB: printf("SUBS\n"); break;
+            case OP_MUL: printf("MULS\n"); break;
+            case OP_DIV: printf("IDIVS\n"); break; /* TODO: DIVS pro Double */
+            case OP_LT:  printf("LTS\n"); break;
+            case OP_GT:  printf("GTS\n"); break;
+            case OP_EQ:  printf("EQS\n"); break;
         }
         break;
 
@@ -158,7 +265,10 @@ static void gen_function(ast_func_t *f) {
 
 void codegen_program(ast_program_t *program) {
     printf(".IFJcode26\n");
-    printf("DEFVAR GF@tmp1\n"); /* pomocná proměnná např. pro WRITE */
+    /* pomocné proměnné pro WRITE a vestavěné funkce */
+    for (int i = 1; i <= 5; i++) {
+        printf("DEFVAR GF@tmp%d\n", i);
+    }
 
     /* najdeme funkci s @main a program začne jejím zavoláním */
     ast_func_t *main_func = NULL;
@@ -174,6 +284,9 @@ void codegen_program(ast_program_t *program) {
     }
     printf("CALL $fn_%s\n", main_func->name);
     printf("EXIT int@0\n");
+
+    printf("LABEL $err40\n");
+    printf("EXIT int@40\n");
 
     for (ast_func_t *f = program->funcs; f != NULL; f = f->next) {
         gen_function(f);

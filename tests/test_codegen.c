@@ -1,8 +1,7 @@
-/*
+/* TESTY GENEROVANE CLAUDE AI
  * Projekt: Překladač jazyka IFJ26
  * Soubor:  test_codegen.c
  * Popis:   Ruční test generátoru - postavíme strom pro tenhle program:
- * kompletně AI generated "claude: otestuj mi codegen prompt"
  *
  *   def add(a: Int, b: Int): Int = a + b
  *
@@ -20,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ast.h"
 #include "generator.h"
 
 int main(void) {
@@ -55,7 +55,9 @@ int main(void) {
 
     /* IF (BINOP > (ID x, INT 5)) then print(x) else print(0) */
     ast_expr_t *print_x = ast_expr_call("print");
-    ast_call_add_arg(print_x, ast_expr_var("x"));
+    ast_expr_t *x_ref = ast_expr_var("x");
+    x_ref->type = AT_INT; /* typ by doplnila sémantika; bez něj by print vypsal "()" */
+    ast_call_add_arg(print_x, x_ref);
     ast_stmt_t *then_branch = ast_stmt_new(STMT_EXPR);
     then_branch->as.expr = print_x;
 

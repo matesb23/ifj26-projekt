@@ -37,28 +37,28 @@ typedef struct {
     int capacity;
 } expr_stack_t;
 
-void stack_init(expr_stack_t *s);
-void stack_free(expr_stack_t *s);
-void stack_push(expr_stack_t *s, prec_symbol_t symbol, token_t token);
+void initialize_stack(expr_stack_t *s);
+void cleanup_stack(expr_stack_t *s);
+void push_item_to_stack(expr_stack_t *s, prec_symbol_t symbol, token_t token);
 
 /*
  *Najde index nejvrchnějšího terminálu (přeskakuje už hotový výrazy E a značky '<')
  */
-int stack_top(const expr_stack_t *s);
+int get_topmost_terminal_tk_index(const expr_stack_t *s);
 
 /*
  *Hodí značku ('<') hned za položku na daném indexu
  */
-void stack_insert_handle(expr_stack_t *s, int index);
+void insert_handle_mark(expr_stack_t *s, int index);
 
 /*
  *Najde index úplně vrchní značky ('<'), pokuď tam není, vrací -1
  */
-int stack_find_handle(const expr_stack_t *s);
+int find_handle_mark_index(const expr_stack_t *s);
 
 /*
  *Ssmaže všechno nad danou velikostí
  */
-void stack_pop_to(expr_stack_t *s, int size);
+void shrink_stack_size(expr_stack_t *s, int size);
 
 #endif

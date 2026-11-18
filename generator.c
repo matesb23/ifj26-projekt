@@ -16,6 +16,19 @@
  *  - navesti: kazde musi byt unikatni, proto ma cislo z label_count
  *  - vyhodnoceni: vyraz se vyhodnoti vzdy, i kdyz se jeho hodnota
  *    zahodi, protoze muze mit vedlejsi ucinky
+ *
+ * Predpoklady o AST (ast.h), ktere musi zajistit parser a semantika:
+ *  - funkce jsou propojene pres ->next, parametry jsou v ->left, telo v ->right
+ *  - telo funkce a vetve if/while jsou vzdy N_SEQ (prikazy v ->left pres ->next)
+ *  - semantika vyplni data_type u kazdeho vyrazu a u N_VAL_DEF, N_VAR_DEF, N_FUNC
+ *  - promenne maji unikatni jmena v ramci funkce (DEFVARy jsou na zacatku funkce)
+ *
+ * AI: portovani na node_t z ast.h, prirazeni, while, typove operatory, konverze
+ *     Int->Double, volani uzivatelskych funkci a DEFVARy na zacatku funkce
+ *     doplnil Claude (Anthropic).
+ *     Prompt: "tento strom vytvoril kolega, je dobrej? uprav muj generator.c at s tim
+ *     funguje pripadne" a "udelej to znovu a nechej moje komentare, nic moc nepridavej
+ *     dokud to neni extra nutne"
  */
 #include "generator.h"
 
@@ -27,10 +40,50 @@
 static int label_count = 0;
 
 // funkce, kterou prave generujeme - potrebuje ji return, aby vedel, kam skocit
-static ast_func_t *current_func = NULL;
+static node_t *current_func = NULL;
 
-static void gen_expr(ast_expr_t *e);
-static void gen_statements(ast_stmt_t *s);
+// vsechny funkce programu - pri volani z nich bereme typy parametru
+static node_t *all_funcs = NULL;
+
+static void gen_expr(node_t *e);
+static void gen_statements(node_t *block);
+
+// jmeno funkce / promenne / volani je v tokenu uzlu
+static const char *name_of(node_t *n) {
+    return n->token.value.v_string;
+}
+
+// je uzel vyraz (a ne prikaz)?
+static bool is_expr(node_t *n) {
+    switch (n->type) {
+    case N_CALL:
+    case N_COMPARE:
+    case N_BINOP:
+    case N_UNOP:
+    case N_VARIABLE:
+    case N_CONSTANT:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static node_t *find_func(const char *name) {
+    for (node_t *f = all_funcs; f != NULL; f = f->next) {
+        if (strcmp(name_of(f), name) == 0) {
+            return f;
+        }
+    }
+    return NULL;
+}
+
+// vygeneruje vyraz a hned ho prevede na typ target (jedina implicitni konverze je Int -> Double)
+static void gen_expr_as(node_t *e, data_type_t target) {
+    gen_expr(e);
+    if (e->data_type == TYPE_INT && target == TYPE_DOUBLE) {
+        printf("INT2FLOATS\n");
+    }
+}
 
 
 // vypise retezec jako konstantu IFJcode26 (string@...)
@@ -51,13 +104,13 @@ static void print_string_const(const char *s) {
 
 
 // volani vestavene funkce print, hodnotu vypiseme pres promennou
-static void gen_print(ast_expr_t *arg) {
+static void gen_print(node_t *arg) {
     // musime zkusit generovat i pripadny prikaz co se muze "schovavat" uvnitr Unit - proto gen_expr
     // napr def pozdrav(): Unit = print("ahoj")
     // print(pozdrav()) -> musi vypsat "ahoj()"
     gen_expr(arg);
     printf("POPS GF@tmp1\n"); 
-    if (arg->type == AT_UNIT) {
+    if (arg->data_type == TYPE_UNIT) {
         // print ma vypsat (), write by hodnotu nil vypsal jako nil
         printf("WRITE string@()\n");
     } else {
@@ -78,8 +131,9 @@ static void gen_read(const char *type, const char *default_value) {
 }
 
 // vestavene funkce generuje primo, uzivatelske pres call
-static void gen_call(ast_expr_t *e) {
-    const char *name = e->as.call.name;
+static void gen_call(node_t *e) {
+    const char *name = name_of(e);
+    node_t *a0 = e->left;   // prvni argument, dalsi jsou pres ->next
 
     if (strcmp(name, "readInt") == 0) {
         gen_read("int", "int@0");
@@ -94,30 +148,29 @@ static void gen_call(ast_expr_t *e) {
         return;
     }
  if (strcmp(name, "strLength") == 0) {
-        gen_expr(e->as.call.args[0]);
+        gen_expr(a0);
         printf("POPS GF@tmp1\n");
         printf("STRLEN GF@tmp2 GF@tmp1\n");
         printf("PUSHS GF@tmp2\n");
         return;
     }
     if (strcmp(name, "chr") == 0) {
-        gen_expr(e->as.call.args[0]);
+        gen_expr(a0);
         printf("INT2CHARS\n");       // mimo 0-127 skonci interpret chybou sam
         return;
     }
     if (strcmp(name, "toInt") == 0) {
-        gen_expr(e->as.call.args[0]);
+        gen_expr_as(a0, TYPE_DOUBLE);
         printf("FLOAT2INTS\n");
         return;
     }
     if (strcmp(name, "toStr") == 0) {
-        ast_expr_t *arg = e->as.call.args[0];
-        gen_expr(arg);
-        if (arg->type == AT_INT) {
+        gen_expr(a0);
+        if (a0->data_type == TYPE_INT) {
             printf("INT2STRS\n");
-        } else if (arg->type == AT_DOUBLE) {
+        } else if (a0->data_type == TYPE_DOUBLE) {
             printf("FLOAT2STRS\n");
-        } else if (arg->type == AT_UNIT) {
+        } else if (a0->data_type == TYPE_UNIT) {
             printf("POPS GF@tmp1\n");
             printf("PUSHS string@()\n");
         }
@@ -126,8 +179,8 @@ static void gen_call(ast_expr_t *e) {
     }
     if (strcmp(name, "ord") == 0) {
         int label = label_count++;
-        gen_expr(e->as.call.args[0]);
-        gen_expr(e->as.call.args[1]);
+        gen_expr(a0);
+        gen_expr(a0->next);
         printf("POPS GF@tmp2\n");                    // index 
         printf("POPS GF@tmp1\n");                    // řetězec 
         printf("STRLEN GF@tmp3 GF@tmp1\n");
@@ -145,9 +198,9 @@ static void gen_call(ast_expr_t *e) {
     }
     if (strcmp(name, "subStr") == 0) {
         int label = label_count++;
-        gen_expr(e->as.call.args[0]);
-        gen_expr(e->as.call.args[1]);
-        gen_expr(e->as.call.args[2]);
+        gen_expr(a0);
+        gen_expr(a0->next);
+        gen_expr(a0->next->next);
         printf("POPS GF@tmp3\n");                    // end 
         printf("POPS GF@tmp2\n");                    // start 
         printf("POPS GF@tmp1\n");                    // řetězec 
@@ -175,143 +228,214 @@ static void gen_call(ast_expr_t *e) {
         printf("PUSHS GF@tmp4\n");
         return;
     }
-    for (size_t i = 0; i < e->as.call.argc; i++) {
-        gen_expr(e->as.call.args[i]);
+    // uzivatelska funkce, argumenty prevedeme na typy jejich parametru
+    node_t *p = find_func(name)->left;
+    for (node_t *a = a0; a != NULL; a = a->next, p = p->next) {
+        gen_expr_as(a, p->data_type);
     }
     printf("CALL $fn_%s\n", name);
 }
 
 
 // generuje vyraz a jeho hodnota zustava na vrcholu zasobniku
-static void gen_expr(ast_expr_t *e) {
-    switch (e->kind) {
-    case EXPR_INT:
-        printf("PUSHS int@%lld\n", e->as.int_val);
-        break;
-
-    case EXPR_VAR:
-        // TODO: unikatni jmena, zatim neresime jestli se opakuji 
-        printf("PUSHS LF@%s\n", e->as.var_name);
-        break;
-
-    case EXPR_DOUBLE:
-        // specifikace (7.3): float konstanty zapisovat přes %a 
-        printf("PUSHS float@%a\n", e->as.double_val);
-        break;
-
-    case EXPR_STRING:
-        // retezec nejde vypsat primo pres %s - mezera, novy radek, # a \
-        // by rozbily radek s instrukci, proto ho vypise print_string_const
-        // znak po znaku a tyhle znaky prevede na \xyz
-        printf("PUSHS ");
-        print_string_const(e->as.str_val);
-        printf("\n");
-        break;
-
-    case EXPR_UNIT:
-        // hodnota () typu Unit je v IFJcode26 nil 
-        printf("PUSHS nil@nil\n");
-        break;
-
-    case EXPR_BINARY:
-        // prvne oba podstromy zleva (DFS), pak instrukce operatoru
-        gen_expr(e->as.binary.lhs);
-        gen_expr(e->as.binary.rhs);
-        switch (e->as.binary.op) {
-            case OP_ADD: printf("ADDS\n"); break;
-            case OP_SUB: printf("SUBS\n"); break;
-            case OP_MUL: printf("MULS\n"); break;
-            case OP_DIV: printf("IDIVS\n"); break; // TODO: podle typu operandu IDIVS/DIVS, int operand prevest INT2FLOATS
-            case OP_LT:  printf("LTS\n"); break;
-            case OP_GT:  printf("GTS\n"); break;
-            case OP_EQ:  printf("EQS\n"); break;
+static void gen_expr(node_t *e) {
+    switch (e->type) {
+    case N_CONSTANT:
+        if (e->token.type == TOKEN_LITERAL_INT) {
+            printf("PUSHS int@%d\n", e->token.value.v_int);
+        } else if (e->token.type == TOKEN_LITERAL_DOUBLE) {
+            // specifikace (7.3): float konstanty zapisovat přes %a 
+            printf("PUSHS float@%a\n", e->token.value.v_double);
+        } else if (e->token.type == TOKEN_LITERAL_STRING) {
+            // retezec nejde vypsat primo pres %s - mezera, novy radek, # a \
+            // by rozbily radek s instrukci, proto ho vypise print_string_const
+            // znak po znaku a tyhle znaky prevede na \xyz
+            printf("PUSHS ");
+            print_string_const(e->token.value.v_string);
+            printf("\n");
+        } else {
+            // hodnota () typu Unit je v IFJcode26 nil 
+            printf("PUSHS nil@nil\n");
         }
         break;
 
-    case EXPR_CALL:
+    case N_VARIABLE:
+        // TODO: unikatni jmena, zatim neresime jestli se opakuji 
+        printf("PUSHS LF@%s\n", name_of(e));
+        break;
+
+    case N_UNOP:
+        gen_expr(e->left);
+        if (e->token.type == TOKEN_MINUS) {
+            // -x = x * -1, unarni plus nedela nic
+            printf(e->left->data_type == TYPE_DOUBLE ? "PUSHS float@-0x1p+0\n" : "PUSHS int@-1\n");
+            printf("MULS\n");
+        }
+        break;
+
+    case N_BINOP: {
+        // prvne oba podstromy zleva (DFS), pak instrukce operatoru
+        data_type_t t = e->data_type;   // typ obou operandu po konverzi
+        gen_expr_as(e->left, t);
+        gen_expr_as(e->right, t);
+        if (t == TYPE_STR) {
+            // CONCAT nema zasobnikovou verzi
+            printf("POPS GF@tmp2\n");
+            printf("POPS GF@tmp1\n");
+            printf("CONCAT GF@tmp1 GF@tmp1 GF@tmp2\n");
+            printf("PUSHS GF@tmp1\n");
+            break;
+        }
+        switch (e->token.type) {
+            case TOKEN_PLUS:           printf("ADDS\n"); break;
+            case TOKEN_MINUS:          printf("SUBS\n"); break;
+            case TOKEN_MULTIPLICATION: printf("MULS\n"); break;
+            default:                   printf(t == TYPE_INT ? "IDIVS\n" : "DIVS\n"); break;
+        }
+        break;
+    }
+
+    case N_COMPARE: {
+        // vysledek je bool, typ operandu bereme z potomku
+        data_type_t t = e->left->data_type;
+        if (e->right->data_type == TYPE_DOUBLE) {
+            t = TYPE_DOUBLE;
+        }
+        gen_expr_as(e->left, t);
+        gen_expr_as(e->right, t);
+        switch (e->token.type) {
+            case TOKEN_LESSER:  printf("LTS\n"); break;
+            case TOKEN_BIGGER:  printf("GTS\n"); break;
+            case TOKEN_EQ:      printf("EQS\n"); break;
+            case TOKEN_LESS_EQ: printf("GTS\nNOTS\n"); break;
+            case TOKEN_BIG_EQ:  printf("LTS\nNOTS\n"); break;
+            default:            printf("EQS\nNOTS\n"); break;
+        }
+        break;
+    }
+
+    case N_CALL:
         gen_call(e);
+        break;
+
+    default:
         break;
     }
 }
 
 // generujeme jeden prikaz
-static void gen_statement(ast_stmt_t *s) {
-    switch (s->kind) {
-    case STMT_VARDEF:
-        // TODO: DEFVAR uvnitr while by ve druhi iteraci spadl (chyba 52 redefinice), DEFVARY musi byt na zacatku funkce az budeme mit cykly
-        // spadne s chybou protoze nedokaze inicializovat novou promennou s jmenem uz existujici promenne
-        printf("DEFVAR LF@%s\n", s->as.vardef.var.name);
-        gen_expr(s->as.vardef.init);
+static void gen_statement(node_t *s) {
+    switch (s->type) {
+    case N_VAL_DEF:
+    case N_VAR_DEF:
+        // DEFVAR je uz na zacatku funkce (gen_defvars), tady se jen ulozi hodnota
+        gen_expr_as(s->right, s->data_type);
         // musime vzdy nechat zasobnik jako predtim a ulozit hodnotu do promenne
-        printf("POPS LF@%s\n", s->as.vardef.var.name);
+        printf("POPS LF@%s\n", name_of(s->left));
         break;
 
-    case STMT_EXPR:
-        // print je vestavena funkce bez vlastniho navesti a nic nevraci na zasobnik,
-        // proto ji nejde vygenerovat jako ostatni volani (CALL + POPS) a ma vlastni vetev
-        if (s->as.expr->kind == EXPR_CALL &&
-            strcmp(s->as.expr->as.call.name, "print") == 0) {
-            gen_print(s->as.expr->as.call.args[0]);
-        } else {
-            gen_expr(s->as.expr);
-            // vyraz musime ze zasobniku odstranit, aby nenarusil dalsi prikazy
-            printf("POPS GF@tmp1\n"); 
-        }
+    case N_ASSIGN:
+        gen_expr_as(s->right, s->left->data_type);
+        printf("POPS LF@%s\n", name_of(s->left));
         break;
 
-    case STMT_IF: {
+    case N_BRANCH: {
         // vidim if uzel - podminka v levem potomkovi
         int label = label_count++;
-        gen_expr(s->as.branch.cond);
+        gen_expr(s->left);
         printf("PUSHS bool@false\n"); // operand pro jumpifeqs 
         printf("JUMPIFEQS $else_%d\n", label); // podmínka neplati -> else 
-        gen_statements(s->as.branch.then_body); // podminka if plati, konam prikazy
+        gen_statements(s->right); // podminka if plati, konam prikazy
         printf("JUMP $endif_%d\n", label); // preskocim za else vetev
         // else vetev
         printf("LABEL $else_%d\n", label);
-        if (s->as.branch.else_body != NULL) {
-            gen_statements(s->as.branch.else_body);
+        if (s->third != NULL) {
+            gen_statements(s->third);
         }
         printf("LABEL $endif_%d\n", label);
         break;
     }
-    case STMT_RETURN:
-        if (current_func->ret_type == AT_UNIT) {
+
+    case N_WHILE: {
+        int label = label_count++;
+        printf("LABEL $while_%d\n", label);
+        gen_expr(s->left);
+        printf("PUSHS bool@false\n");
+        printf("JUMPIFEQS $endwhile_%d\n", label); // podminka neplati -> konec cyklu
+        gen_statements(s->right);
+        printf("JUMP $while_%d\n", label);
+        printf("LABEL $endwhile_%d\n", label);
+        break;
+    }
+
+    case N_RETURN:
+        if (current_func->data_type == TYPE_UNIT) {
             // Unit funkce: vyraz se vyhodnoti (muze mit vedlejsi efekt)
-            if (s->as.expr != NULL) {
-                gen_expr(s->as.expr);
+            if (s->left != NULL) {
+                gen_expr(s->left);
                 printf("POPS GF@tmp1\n");
             }
             // na zasobnik musime vratit nil, kazde volani musi nechavat jednu hodnotu na zasobniku
             printf("PUSHS nil@nil\n");
         } else {
             // navratova hodnota zustane na zasobniku pro volajiciho
-            gen_expr(s->as.expr);
+            gen_expr_as(s->left, current_func->data_type);
         }
         // skok na konec funkce, kde se uklidi ramec
-        printf("JUMP $fn_return_%s\n", current_func->name);
+        printf("JUMP $fn_return_%s\n", name_of(current_func));
         break;
 
-    case STMT_ASSIGN:
-    case STMT_WHILE:
-        // TODO: dalsi krok (prirazeni a cyklus)
+    default:
+        // print je vestavena funkce bez vlastniho navesti a nic nevraci na zasobnik,
+        // proto ji nejde vygenerovat jako ostatni volani (CALL + POPS) a ma vlastni vetev
+        if (s->type == N_CALL && strcmp(name_of(s), "print") == 0) {
+            gen_print(s->left);
+        } else {
+            gen_expr(s);
+            // vyraz musime ze zasobniku odstranit, aby nenarusil dalsi prikazy
+            printf("POPS GF@tmp1\n"); 
+        }
         break;
     }
 }
 
 /* Blok příkazů = spojový seznam */
-static void gen_statements(ast_stmt_t *s) {
-    while (s != NULL) {
+static void gen_statements(node_t *block) {
+    for (node_t *s = block->left; s != NULL; s = s->next) {
         gen_statement(s);
-        s = s->next;
+    }
+}
+
+// DEFVAR vsech promennych bloku i vnorenych bloku, musi byt na zacatku funkce,
+// jinak by se v cyklu provedl vickrat (chyba 52 redefinice)
+static void gen_defvars(node_t *block) {
+    for (node_t *s = block->left; s != NULL; s = s->next) {
+        if (s->type == N_VAL_DEF || s->type == N_VAR_DEF) {
+            printf("DEFVAR LF@%s\n", name_of(s->left));
+        } else if (s->type == N_BRANCH) {
+            gen_defvars(s->right);
+            if (s->third != NULL) {
+                gen_defvars(s->third);
+            }
+        } else if (s->type == N_WHILE) {
+            gen_defvars(s->right);
+        }
+    }
+}
+
+// popne parametry od posledniho k prvnimu (seznam je jednosmerny, proto rekurze)
+static void pop_params(node_t *p) {
+    if (p != NULL) {
+        pop_params(p->next);
+        printf("POPS LF@%s\n", name_of(p));
     }
 }
 
 // generovani jedne funkce, navesti, telo
-static void gen_function(ast_func_t *f) {
+static void gen_function(node_t *f) {
     current_func = f; // at return vi, ze se vraci z teto funkce
-    printf("\n# funkce %s\n", f->name);
-    printf("LABEL $fn_%s\n", f->name);
+    printf("\n# funkce %s\n", name_of(f));
+    printf("LABEL $fn_%s\n", name_of(f));
 
     // vytvori novy ramec TF, jinak nemame co pushnout
     printf("CREATEFRAME\n");
@@ -319,40 +443,40 @@ static void gen_function(ast_func_t *f) {
     printf("PUSHFRAME\n");
 
     // nejdriv vytvorime promenne pro vsechny parametry
-    for (size_t i = 0; i < f->param_count; i++) {
-        printf("DEFVAR LF@%s\n", f->params[i].name);
+    for (node_t *p = f->left; p != NULL; p = p->next) {
+        printf("DEFVAR LF@%s\n", name_of(p));
     }
+    gen_defvars(f->right);
     // volajici pushnul argumenty zleva doprava, zasobnik je LIFO,
     // takze navrchu je posledni argument -> popujeme od posledniho parametru
-    for (size_t i = f->param_count; i > 0; i--) {
-        printf("POPS LF@%s\n", f->params[i - 1].name);
-    }
+    pop_params(f->left);
 
     // telo, posledni prikaz je navratova hodnota funkce pokud je to vyraz
-    ast_stmt_t *s = f->body;
+    node_t *s = f->right->left;
     while (s != NULL) {
-        if (s->next == NULL && s->kind == STMT_EXPR && f->ret_type != AT_UNIT) {
-            gen_expr(s->as.expr); // navratova hodnota funkce se nechava na zasobniku
+        if (s->next == NULL && is_expr(s) && f->data_type != TYPE_UNIT) {
+            gen_expr_as(s, f->data_type); // navratova hodnota funkce se nechava na zasobniku
         } else {
             gen_statement(s);
         }
         s = s->next;
     }
-    if (f->ret_type == AT_UNIT) {
+    if (f->data_type == TYPE_UNIT) {
         printf("PUSHS nil@nil\n"); // musi vratit nil protoze volajici vzdy ceka jednu hodnotu a udela POPS
     }
 
 
     // sem skace kazdy return; musi byt az za PUSHS nil@nil,
     // aby return v Unit funkci nevratil dve hodnoty
-    printf("LABEL $fn_return_%s\n", f->name);
+    printf("LABEL $fn_return_%s\n", name_of(f));
 
 
     printf("POPFRAME\n");
     printf("RETURN\n");
 }
 
-void codegen_program(ast_program_t *program) {
+void codegen_program(node_t *funcs) {
+    all_funcs = funcs;
     printf(".IFJcode26\n");
     // pomocne promenne pro vestavene funkce
     // jsou v global frame, aby je videly vsechny funkce
@@ -361,8 +485,8 @@ void codegen_program(ast_program_t *program) {
     }
 
     // najdeme funkci main, kterou program zacina
-    ast_func_t *main_func = NULL;
-    for (ast_func_t *f = program->funcs; f != NULL; f = f->next) {
+    node_t *main_func = NULL;
+    for (node_t *f = funcs; f != NULL; f = f->next) {
         if (f->is_main) {
             main_func = f;
         }
@@ -375,7 +499,7 @@ void codegen_program(ast_program_t *program) {
 
     // zavolame main, po navratu z ni program skonci s kodem 0
     // bez EXIT by interpret pokracoval dal na dalsi instrukce (err40, funkce)
-    printf("CALL $fn_%s\n", main_func->name);
+    printf("CALL $fn_%s\n", name_of(main_func));
     printf("EXIT int@0\n");
 
     // sem skace subStr pri spatnych mezich (chyba 40)
@@ -385,7 +509,7 @@ void codegen_program(ast_program_t *program) {
 
     // generujeme vsechny funkce v poradim jak jsou v AST
     // az za exit protoze jinak by se provedla prvni funkce bez jejiho volani
-    for (ast_func_t *f = program->funcs; f != NULL; f = f->next) {
+    for (node_t *f = funcs; f != NULL; f = f->next) {
         gen_function(f);
     }
 }

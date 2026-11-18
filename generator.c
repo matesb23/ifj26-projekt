@@ -182,7 +182,7 @@ static void gen_call(node_t *e) {
         gen_expr(a0);
         gen_expr(a0->next);
         printf("POPS GF@tmp2\n");                    // index 
-        printf("POPS GF@tmp1\n");                    // řetězec 
+        printf("POPS GF@tmp1\n");                    // retezec
         printf("STRLEN GF@tmp3 GF@tmp1\n");
         printf("LT GF@tmp4 GF@tmp2 int@0\n");        // index < 0 ? 
         printf("JUMPIFEQ $ord_bad_%d GF@tmp4 bool@true\n", label);
@@ -203,7 +203,7 @@ static void gen_call(node_t *e) {
         gen_expr(a0->next->next);
         printf("POPS GF@tmp3\n");                    // end 
         printf("POPS GF@tmp2\n");                    // start 
-        printf("POPS GF@tmp1\n");                    // řetězec 
+        printf("POPS GF@tmp1\n");                    // retezec 
         printf("STRLEN GF@tmp4 GF@tmp1\n");
         // kontroly mezi ze specifikace -> chyba 40 
         printf("LT GF@tmp5 GF@tmp2 int@0\n");
@@ -334,9 +334,10 @@ static void gen_statement(node_t *s) {
         printf("POPS LF@%s\n", name_of(s->left));
         break;
 
+    // prirazeni do promenne
     case N_ASSIGN:
-        gen_expr_as(s->right, s->left->data_type);
-        printf("POPS LF@%s\n", name_of(s->left));
+        gen_expr_as(s->right, s->left->data_type); // vysledek pripadne pretypujeme
+        printf("POPS LF@%s\n", name_of(s->left)); // ulozime do promenne jmenem s->left
         break;
 
     case N_BRANCH: {
@@ -358,11 +359,11 @@ static void gen_statement(node_t *s) {
 
     case N_WHILE: {
         int label = label_count++;
-        printf("LABEL $while_%d\n", label);
-        gen_expr(s->left);
+        printf("LABEL $while_%d\n", label); // navesti oznacujici zacatek cyklu
+        gen_expr(s->left); // generovani instrukci pro vyhodnoceni podminky cyklu
         printf("PUSHS bool@false\n");
         printf("JUMPIFEQS $endwhile_%d\n", label); // podminka neplati -> konec cyklu
-        gen_statements(s->right);
+        gen_statements(s->right); // pokud platila podminka konam prikazy v cyklu
         printf("JUMP $while_%d\n", label);
         printf("LABEL $endwhile_%d\n", label);
         break;
@@ -413,11 +414,13 @@ static void gen_defvars(node_t *block) {
         if (s->type == N_VAL_DEF || s->type == N_VAR_DEF) {
             printf("DEFVAR LF@%s\n", name_of(s->left));
         } else if (s->type == N_BRANCH) {
-            gen_defvars(s->right);
+            // pokud narazim na if zanorim se
+            gen_defvars(s->right); // then vetev zanoreni
             if (s->third != NULL) {
-                gen_defvars(s->third);
+                gen_defvars(s->third); // else vetev zanoreni
             }
         } else if (s->type == N_WHILE) {
+            // pokud narazim na while tak se zanorim taky
             gen_defvars(s->right);
         }
     }

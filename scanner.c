@@ -227,6 +227,12 @@ token_t get_next_token(){
                         return token;
                     }
                 }
+                else if (c == ';') {
+                    token.type = TOKEN_SEMICOLON;
+                    token.line_number = line_counter;
+                    is_at_line_start = false;
+                    return token;
+                }
                 break;
 
             //odsazení
@@ -432,7 +438,8 @@ token_t get_next_token(){
                     dyn_str_add(token_buffer, c);
                 }
                 else{
-                    token.type = TOKEN_ERROR_LEXICAL;
+                    ungetc(c, stdin);
+                    token.type = TOKEN_DOT;
                     token.line_number = line_counter;
 
                     return token;

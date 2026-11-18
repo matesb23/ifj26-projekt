@@ -10,6 +10,7 @@ typedef enum {
     TYPE_DOUBLE,
     TYPE_STR,
     TYPE_UNIT,
+    TYPE_BOOL,
 } data_type_t;
 
 typedef enum {

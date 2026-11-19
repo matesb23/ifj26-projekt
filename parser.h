@@ -3,12 +3,14 @@
 
 #include <stdbool.h>
 #include "scanner.h"
-#include "hashtable.h"
+#include "ast.h"
 
-// Syntakticka Analyza
-bool parse(void);
+extern token_t tok;
 
-// Ukoncenie programu pri syntax errore
+void cleanup(void);
 _Noreturn void syntax_error(void);
+void next_token(void);
+token_t peek_token(void);
+node_t *parse(void);
 
-#endif
+#endif // PARSER_H

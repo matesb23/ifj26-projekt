@@ -1,12 +1,24 @@
 /**
  * Projekt: IFJ26
  * 
- * Autoři:
+ * Autoři: společné
  */
 
-#include <stdio.h>
-#include <stdlib.h>
+#include "ast.h"
+#include "generator.h"
+#include "parser.h"
+#include "semantic.h"
 
 int main(void) {
-    return 0; 
+    node_t *program = parse();
+
+    int code = semantic_analyze(program);
+    if (code != 0) {
+        ast_destroy(program);
+        return code;
+    }
+
+    codegen_program(program);
+    ast_destroy(program);
+    return 0;
 }

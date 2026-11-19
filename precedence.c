@@ -95,7 +95,7 @@ static node_t *parse_call(void) {
             if (tok.type != TOKEN_COMMA)
                 break;
             next_token();
-            if (tok.type == TOKEN_RIGHT_PAREN && tok.newline_before)
+            if (tok.type == TOKEN_RIGHT_PAREN /* TODO scanner: && tok.newline_before */)
                 break;
         }
     }

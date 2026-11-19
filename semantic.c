@@ -145,8 +145,8 @@ static void push_active(context_t *ctx) {
 
 static void free_context(context_t *ctx) {
     scopes_free(&ctx->scopes);
-    free(ctx);
     symtable_free(ctx->used_names);
+    free(ctx);
 }
 
 static void rename_node(node_t *node, const char *new_name) {

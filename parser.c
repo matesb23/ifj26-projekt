@@ -242,7 +242,7 @@ static void param_list(node_t *func) {
             return;
         }
         next_token();
-        if (tok.type == TOKEN_RIGHT_PAREN && tok.newline_before) {
+        if (tok.type == TOKEN_RIGHT_PAREN /* TODO scanner: && tok.newline_before */) {
             return;
         }
     }

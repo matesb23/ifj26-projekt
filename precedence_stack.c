@@ -45,6 +45,7 @@ void push_item_to_stack(expr_stack_t *s, prec_symbol_t symbol, token_t token) {
     expand_stack_capacity(s);
     s->items[s->size].symbol = symbol;
     s->items[s->size].token = token;
+    s->items[s->size].node = NULL;
     s->size++;
 }
 

@@ -1,3 +1,10 @@
+/*
+* Projekt:  Překladač jazyka IFJ26
+* Soubor:   scanner.c
+* Popis:    Implementace lexikálního analyzátoru (konečný automat)
+* Autoři:   xsteinm00 (Martina Steinmetzová)
+*/
+
 #ifndef SCANNER_H
 #define SCANNER_H
 
@@ -13,7 +20,7 @@ typedef enum{
     //oprátory
     TOKEN_PLUS, TOKEN_MINUS, TOKEN_ASSIGN, TOKEN_MULTIPLICATION, TOKEN_DIVISION, TOKEN_EQ, TOKEN_LESS_EQ, TOKEN_LESSER, TOKEN_BIG_EQ, TOKEN_BIGGER,TOKEN_NOT_EQ, TOKEN_LEFT_PAREN, TOKEN_RIGHT_PAREN, TOKEN_COLON, TOKEN_COMMA,
     //datové typy
-    TOKEN_LITERAL_INT, TOKEN_LITERAL_DOUBLE, TOKEN_LITERAL_STRING, TOKEN_EMPTY_STRING,
+    TOKEN_LITERAL_INT, TOKEN_LITERAL_DOUBLE, TOKEN_LITERAL_STRING, 
     //názvy
     TOKEN_IDENTIFIER,
     //speciální značky

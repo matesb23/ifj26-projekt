@@ -228,6 +228,11 @@ static void gen_call(node_t *e) {
         printf("PUSHS GF@tmp4\n");
         return;
     }
+    if (strcmp(name, "print") == 0) {
+        gen_print(a0);
+        printf("PUSHS nil@nil\n");  // print vraci Unit, hodnotu muze nekdo pouzit (val u = print(1))
+        return;
+    }
     // uzivatelska funkce, argumenty prevedeme na typy jejich parametru
     node_t *p = find_func(name)->left;
     for (node_t *a = a0; a != NULL; a = a->next, p = p->next) {
@@ -247,8 +252,8 @@ static void gen_expr(node_t *e) {
             // specifikace (7.3): float konstanty zapisovat přes %a 
             printf("PUSHS float@%a\n", e->token.value.v_double);
         } else if (e->token.type == TOKEN_LITERAL_STRING) {
-            // retezec nejde vypsat primo pres %s - mezera, novy radek, # a \
-            // by rozbily radek s instrukci, proto ho vypise print_string_const
+            // retezec nejde vypsat primo pres %s - mezera, novy radek, # a '\' by
+            // rozbily radek s instrukci, proto ho vypise print_string_const
             // znak po znaku a tyhle znaky prevede na \xyz
             printf("PUSHS ");
             print_string_const(e->token.value.v_string);
@@ -364,7 +369,7 @@ static void gen_statement(node_t *s) {
         printf("PUSHS bool@false\n");
         printf("JUMPIFEQS $endwhile_%d\n", label); // podminka neplati -> konec cyklu
         gen_statements(s->right); // pokud platila podminka konam prikazy v cyklu
-        printf("JUMP $while_%d\n", label);
+        printf("JUMP $while_%d\n", label); // skocime zpatky na vyhodnoceni podminky
         printf("LABEL $endwhile_%d\n", label);
         break;
     }
@@ -400,7 +405,7 @@ static void gen_statement(node_t *s) {
     }
 }
 
-/* Blok příkazů = spojový seznam */
+// blok prikazu je spojovany seznam, volame kazdy prikaz zvlast
 static void gen_statements(node_t *block) {
     for (node_t *s = block->left; s != NULL; s = s->next) {
         gen_statement(s);

@@ -1,11 +1,8 @@
 #ifndef PRECEDENCE_H
 #define PRECEDENCE_H
 
-#include "scanner.h"
+#include "ast.h"
 
-// Bude vracet postfix
-const char *get_postfix_result(void);
-
-void parse_expr(void);
+node_t *parse_expr(void);
 
 #endif

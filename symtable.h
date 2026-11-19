@@ -23,6 +23,7 @@ typedef struct {
     symbol_kind_t kind;
     data_type_t type;
     bool is_mutable;
+    const char *unique_name;
     int param_count;
     data_type_t *param_types;
 } symbol_t;

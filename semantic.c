@@ -24,6 +24,7 @@ typedef struct {
 typedef struct {
     func_info_t *func;
     scopes_t scopes;
+    symtable_t *used_names;
 } context_t;
 
 typedef struct {
@@ -145,6 +146,33 @@ static void push_active(context_t *ctx) {
 static void free_context(context_t *ctx) {
     scopes_free(&ctx->scopes);
     free(ctx);
+    symtable_free(ctx->used_names);
+}
+
+static void rename_node(node_t *node, const char *new_name) {
+    if (strcmp(name_of(node), new_name) == 0)
+        return;
+    char *copy = malloc(strlen(new_name) + 1);
+    if (copy == NULL) {
+        fprintf(stderr, "Interní chyba: nedostatek paměti.\n");
+        exit(99);
+    }
+    strcpy(copy, new_name);
+    free(node->token.value.v_string);
+    node->token.value.v_string = copy;
+}
+
+static void assign_unique_name(context_t *ctx, symbol_t *sym, node_t *node) {
+    symbol_t *seen = symtable_find(ctx->used_names, name_of(node));
+    if (seen == NULL) {
+        symtable_insert(ctx->used_names, name_of(node), SYM_VAR);
+    } else {
+        seen->param_count++;
+        char buffer[512];
+        snprintf(buffer, sizeof(buffer), "%s$%d", name_of(node), seen->param_count);
+        rename_node(node, buffer);
+    }
+    sym->unique_name = name_of(node);
 }
 
 static data_type_t check_expr(context_t *ctx, node_t *node);
@@ -201,6 +229,7 @@ static data_type_t check_expr(context_t *ctx, node_t *node) {
             if (sym == NULL)
                 sem_error(3, "nedefinovana promenna '%s'", name_of(node));
             type = sym->type;
+            rename_node(node, sym->unique_name);
             break;
         }
 
@@ -279,6 +308,7 @@ static void check_definition(context_t *ctx, node_t *def) {
         sem_error(4, "promenna '%s' uz je v tomto bloku definovana", name);
     sym->type = type;
     sym->is_mutable = def->type == N_VAR_DEF;
+    assign_unique_name(ctx, sym, def->left);
 
     def->data_type = type;
     def->left->data_type = type;
@@ -296,6 +326,7 @@ static void check_assign(context_t *ctx, node_t *assign) {
     if (!compatible(value, sym->type))
         sem_error(6, "do promenne '%s' typu %s nejde priradit %s", name, type_name(sym->type), type_name(value));
     assign->left->data_type = sym->type;
+    rename_node(assign->left, sym->unique_name);
 }
 
 static void check_return(context_t *ctx, node_t *ret) {
@@ -385,6 +416,7 @@ static void analyze_function(func_info_t *func) {
     }
     ctx->func = func;
     scopes_init(&ctx->scopes);
+    ctx->used_names = symtable_create();
     push_active(ctx);
 
     scopes_push(&ctx->scopes);
@@ -394,6 +426,7 @@ static void analyze_function(func_info_t *func) {
             sem_error(4, "funkce '%s' ma dva parametry '%s'", func->sym->name, name_of(param));
         sym->type = param->data_type;
         sym->is_mutable = false;
+        assign_unique_name(ctx, sym, param);
     }
 
     block_result_t body = check_block(ctx, func->node->right);

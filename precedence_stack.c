@@ -68,6 +68,7 @@ void insert_handle_mark(expr_stack_t *s, int index) {
             (s->size - index - 1) * sizeof(stack_item_t));
     s->items[index + 1].symbol = PS_HANDLE;
     s->items[index + 1].token = (token_t){0};
+    s->items[index + 1].node = NULL;
     s->size++;
 }
 

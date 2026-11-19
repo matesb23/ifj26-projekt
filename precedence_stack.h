@@ -2,6 +2,7 @@
 #define PRECEDENCE_STACK_H
 
 #include "scanner.h"
+#include "ast.h"
 
 /*
  *Znaky a symboly, co se můžou dostat na zásobník
@@ -26,6 +27,7 @@ typedef enum {
 typedef struct {
     prec_symbol_t symbol;
     token_t token;
+    node_t *node;
 } stack_item_t;
 
 /*

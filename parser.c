@@ -96,7 +96,7 @@ static void start(void) {
 static void prolog(void) {
     expect(TOKEN_IMPORT);
     expect(TOKEN_IDENTIFIER);
-    //expect(TOKEN_DOT);
+    expect(TOKEN_DOT);
     expect(TOKEN_MULTIPLICATION);
 }
 
@@ -329,7 +329,7 @@ static void while_stmt(void) {
     block();
 }
 
-// Mostík medzi parser.c a precedence.c
+// Most medzi parser.c a precedence.c
 static void expr_wrapper(void) {
-    // TODO: Zavolať precedenčnú analýzu výrazov
+    parse_expr();
 }

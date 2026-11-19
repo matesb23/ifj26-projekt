@@ -1,3 +1,10 @@
+/*
+* Projekt:  Překladač jazyka IFJ26
+* Soubor:   scanner.c
+* Popis:    Implementace lexikálního analyzátoru (konečný automat)
+* Autoři:   xsteinm00 (Martina Steinmetzová)
+*/
+
 #include "scanner.h"
 #include "dyn_string.h"
 #include <stdlib.h>
@@ -14,6 +21,7 @@ static int pending_dedents = 0;
 static int indent_stack[100];
 static int top = 0;
 static bool is_at_line_start = true;
+static int paren_depth = 0;
 
 typedef enum{
     STATE_START,
@@ -46,6 +54,7 @@ typedef enum{
     STATE_OUT_BLOCK_COMM,
     STATE_START_BLOCK_COMM,
     STATE_INDENTATION,
+    STATE_DOT,
 
 
 }lex_state_t;
@@ -54,6 +63,7 @@ void lexer_init() {
     token_buffer = dyn_str_init(); 
     indent_stack[0] = 0;
     top = 0;
+    paren_depth = 0;
 }
 
 void lexer_free() {
@@ -71,6 +81,7 @@ token_t get_next_token(){
     dyn_str_clear(token_buffer);
     int full_block_com = 0;
     bool comm_had_newline = false;
+    bool comm_from_indent = false;
 
     if (pending_dedents > 0){
         pending_dedents--;
@@ -114,28 +125,20 @@ token_t get_next_token(){
                     //bílé znaky ignorujeme
                     if(c == '\n'){
                         line_counter++;
-                        token.type = TOKEN_NEWLINE;
-                        token.line_number = line_counter;
-                        is_at_line_start = true;
-                        return token;
+                        if(paren_depth == 0){
+                            token.type = TOKEN_NEWLINE;
+                            token.line_number = line_counter;
+                            is_at_line_start = true;
+                            return token;
+                        }
                     }
                 }
                 //konec souboru
                 else if (c == EOF) {
-                    if(indent_stack[top] == 0){
-                        token.type = TOKEN_EOF;
-                        is_at_line_start = false;
-                        return token;
-                    }
-                    else{
-                        pending_dedents = top-1;
-                        top = 0;
-                        token.type = TOKEN_DEDENT;
-                        token.line_number = line_counter;
-                        is_at_line_start = false;
-                        return token;
-                    }
-                    
+                    is_at_line_start = true;
+                    token.type = TOKEN_NEWLINE;
+                    token.line_number = line_counter;
+                    return token;
                 }
                 //řetezový literál
                 else if(c == '"'){
@@ -186,12 +189,16 @@ token_t get_next_token(){
                     return token;
                 }
                 else if (c == '(') {
+                    paren_depth++;
                     token.type = TOKEN_LEFT_PAREN;
                     token.line_number = line_counter;
                     is_at_line_start = false;
                     return token;
                 }
                 else if (c == ')') {
+                    if(paren_depth > 0){
+                        paren_depth--;
+                    }
                     token.type = TOKEN_RIGHT_PAREN;
                     token.line_number = line_counter;
                     is_at_line_start = false;
@@ -214,12 +221,24 @@ token_t get_next_token(){
                     int a = fgetc(stdin);
                     int i = fgetc(stdin);
                     int n = fgetc(stdin);
+                    
 
                     if(m == 'm' && a == 'a' && i == 'i' && n == 'n'){
-                        token.type = TOKEN_MAIN_ANNOTATION;
-                        token.line_number = line_counter;
-                        is_at_line_start = false;
-                        return token;
+                        int next = fgetc(stdin);
+
+                        if(isalnum(next) || next == '_'){
+                            token.type = TOKEN_ERROR_LEXICAL;
+                            token.line_number = line_counter;
+                            return token;
+                        }
+                        else{
+                            if(next != EOF){
+                                ungetc(next, stdin);
+                            }
+                            token.type = TOKEN_MAIN_ANNOTATION;
+                            token.line_number = line_counter;
+                            return token;
+                        }
                     }
                     else{
                         token.type = TOKEN_ERROR_LEXICAL;
@@ -227,10 +246,34 @@ token_t get_next_token(){
                         return token;
                     }
                 }
-                else if (c == ';') {
+                else if(c == ';'){
                     token.type = TOKEN_SEMICOLON;
                     token.line_number = line_counter;
                     is_at_line_start = false;
+                    return token;
+                }
+
+                else if(c == '.'){ 
+                    state = STATE_DOT;
+                }
+
+                else{
+                    token.type = TOKEN_ERROR_LEXICAL;
+                    token.line_number = line_counter;
+                    return token;
+                }
+                break;
+
+            case STATE_DOT:
+                if(isdigit(c)){
+                    dyn_str_add(token_buffer, '.');
+                    dyn_str_add(token_buffer, c);
+                    state = STATE_DECIMAL;
+                }
+                else{
+                    ungetc(c, stdin);
+                    token.type = TOKEN_DOT;
+                    token.line_number = line_counter;
                     return token;
                 }
                 break;
@@ -248,6 +291,47 @@ token_t get_next_token(){
                 else if(c == '\n'){
                     line_counter++;
                     space_count = 0;
+                }
+                else if(c == EOF){
+                    is_at_line_start = true;
+                    if(indent_stack[top] == 0){
+                        token.type = TOKEN_EOF;
+                        token.line_number = line_counter;
+                        return token;
+                    }
+                    else{
+                        pending_dedents = top-1;
+                        top = 0;
+                        token.type = TOKEN_DEDENT;
+                        token.line_number = line_counter;
+                        return token;
+                    }
+                }
+                else if(c == '/'){
+                    int next = fgetc(stdin);
+                    if(next == '/'){
+                        while(c != '\n' && c != EOF){
+                            c = fgetc(stdin);
+                        }
+                        if(c == '\n'){
+                            line_counter++;
+                            space_count = 0;
+                        }
+                    }
+                    else if (next == '*'){
+                        comm_from_indent = true;
+                        full_block_com  = 1;
+                        state = STATE_IN_BLOCK_COMM;
+                    }
+                    else{
+                        if(next != EOF){
+                            ungetc(next, stdin);
+                        }
+                        state = STATE_START;
+                        token.type = TOKEN_DIVISION;
+                        token.line_number = line_counter;
+                        return token;
+                    }
                 }
                 else{
                     ungetc(c, stdin);
@@ -439,7 +523,7 @@ token_t get_next_token(){
                 }
                 else{
                     ungetc(c, stdin);
-                    token.type = TOKEN_DOT;
+                    token.type = TOKEN_ERROR_LEXICAL;
                     token.line_number = line_counter;
 
                     return token;
@@ -562,10 +646,15 @@ token_t get_next_token(){
                 case STATE_STRING_START:
                 if(c == '\\'){
                     state = STATE_ESC;
-                    dyn_str_add(token_buffer, c);
                 }
                 else if(c == '"'){
                     state = STATE_EMPTY_OR_MULTI;
+                }
+                else if(c == '\n'){
+                    token.type = TOKEN_ERROR_LEXICAL;
+                    token.line_number = line_counter;
+
+                    return token;
                 }
                 else if(c == EOF){
                     token.type = TOKEN_ERROR_LEXICAL;
@@ -616,7 +705,6 @@ token_t get_next_token(){
             case STATE_IN_STRING:
                 if(c == '\\'){
                     state = STATE_ESC;
-                    dyn_str_add(token_buffer, c);
                 }
                 else if(c == '\n'){
                     token.type = TOKEN_ERROR_LEXICAL;
@@ -647,15 +735,14 @@ token_t get_next_token(){
                 if(c == '"'){
                     state = STATE_IN_MULTI_STRING;
                 }
-                else if(c == EOF){
-                    token.type = TOKEN_ERROR_LEXICAL;
-                    token.line_number = line_counter;
-                    return token;
-                }
                 else{
                     ungetc(c, stdin);
-                    token.type = TOKEN_EMPTY_STRING;
+                    token.type = TOKEN_LITERAL_STRING;
                     token.line_number = line_counter;
+                    token.value.v_string = malloc(1);
+                    if(token.value.v_string != NULL){
+                        token.value.v_string[0] = '\0';
+                    }
 
                     return token;
                 }
@@ -682,7 +769,6 @@ token_t get_next_token(){
             case STATE_OUT_MULTI_STRING_1:
                 if(c == '"'){
                     state = STATE_OUT_MULTI_STRING_2;
-                    dyn_str_add(token_buffer, c);
                 }
                 else if(c == EOF){
                     token.type = TOKEN_ERROR_LEXICAL;
@@ -747,6 +833,7 @@ token_t get_next_token(){
                 else{
                     ungetc(c, stdin);
                     token.type = TOKEN_LESSER;
+                    token.line_number = line_counter;
                     return token;
                 }
                 break;
@@ -796,12 +883,14 @@ token_t get_next_token(){
                 break;
 
             case STATE_IN_COMMENT:
-                if(c == '\n'){
+                if(c == '\n' || c == EOF){
                     state = STATE_START;
                     token.type = TOKEN_NEWLINE;
                     token.line_number = line_counter;
                     is_at_line_start = true;
-                    ungetc(c, stdin);
+                    if(c != EOF){
+                        ungetc(c, stdin);
+                    }
                     return token;
                 }
                 else{
@@ -850,8 +939,19 @@ token_t get_next_token(){
                 if(c == '/'){
                     full_block_com--;
                     if(full_block_com == 0){
+                        if(comm_from_indent == true){
+                            comm_from_indent = false;
+                            if(comm_had_newline){
+                                space_count = 0;
+                                comm_had_newline = false;
+                            }
+                            state = STATE_INDENTATION;
+                            break;
+                        }
+                        
                         state = STATE_START;
                         if(comm_had_newline == true){
+                            comm_had_newline = false;
                             token.type = TOKEN_NEWLINE;
                             token.line_number = line_counter;
                             is_at_line_start = true;

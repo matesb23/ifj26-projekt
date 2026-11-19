@@ -1,253 +1,295 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <string.h>
 #include "parser.h"
 #include "scanner.h"
 #include "precedence.h"
-#include "hashtable.h"
+#include "ast.h"
 
-static token_t current_token;
-static htab_t *global_symtable = NULL;
+token_t tok;
 
+static token_t lookahead;
+static bool has_lookahead = false;
+static bool unknown_type = false;
+static int unknown_type_line = 0;
 
-_Noreturn void cleanup(){
+void cleanup(void) {
     lexer_free();
-    if (global_symtable != NULL) {
-        htab_free(global_symtable);
-    }
 }
 
 _Noreturn void syntax_error(void) {
-    fprintf(stderr, "Syntax Error on Line %d!\n", current_token.line_number);
+    fprintf(stderr, "Syntax Error on Line %d!\n", tok.line_number);
     cleanup();
     exit(2); // Return 2
 }
 
-static void next_token(void) {
-    current_token = get_next_token();
-    if (current_token.type == TOKEN_ERROR_LEXICAL) {
-        fprintf(stderr, "Lexical Error on Line %d!\n", current_token.line_number);
-        cleanup();
-        exit(1); // Return 1
+_Noreturn static void lexical_error(int line) {
+    fprintf(stderr, "Lexical Error on Line %d!\n", line);
+    cleanup();
+    exit(1); // Return 1
+}
+
+void next_token(void) {
+    if (has_lookahead) {
+        tok = lookahead;
+        has_lookahead = false;
+    } else {
+        tok = get_next_token();
+    }
+    if (tok.type == TOKEN_ERROR_LEXICAL) {
+        lexical_error(tok.line_number);
     }
 }
 
+token_t peek_token(void) {
+    if (!has_lookahead) {
+        lookahead = get_next_token();
+        has_lookahead = true;
+        if (lookahead.type == TOKEN_ERROR_LEXICAL) {
+            lexical_error(lookahead.line_number);
+        }
+    }
+    return lookahead;
+}
+
 static void expect(token_type_t expected_type) {
-    if (current_token.type != expected_type) {
+    if (tok.type != expected_type) {
         syntax_error();
     }
     next_token();
 }
 
-static void start(void);
-static void prolog(void);
-static void func_list(void);
-static void func_def(void);
-static void main_opt(void);
-static void newline_opt(void);
-static void return_type_opt(void);
-static data_type_t type(void);
-static void func_body(void);
-static void param_list(void);
-static void param_list_prime(void);
-static void param_tail(void);
-static void param_item(void);
-static void block(void);
-static void statement_list(void);
-static void statement_list_prime(void);
-static void statement(void);
-static void stmt_end(void);
-static void simple_stmt(void);
-static void var_def(void);
-static void type_opt(void);
-static void return_stmt(void);
-static void expression_opt(void);
-static void assign_or_expr(void);
-static void if_stmt(void);
-static void while_stmt(void);
-static void expr_wrapper(void);
-
-bool parse(void) {
-    lexer_init();
-    global_symtable = htab_init(101);
-    if (global_symtable == NULL) {
-        exit(99);
+static char *expect_identifier(void) {
+    if (tok.type != TOKEN_IDENTIFIER) {
+        syntax_error();
     }
-
+    char *name = tok.value.v_string;
     next_token();
-    start();
+    return name;
+}
 
-    if (current_token.type != TOKEN_EOF) {
+static node_t *start(void);
+static void prolog(void);
+static node_t *func_list(void);
+static node_t *func_def(void);
+static bool main_opt(void);
+static void newline_opt(void);
+static data_type_t return_type_opt(void);
+static data_type_t type(void);
+static node_t *func_body(void);
+static void param_list(node_t *func);
+static void param_item(node_t *func);
+static node_t *block(void);
+static node_t *statement(void);
+static void stmt_end(void);
+static node_t *simple_stmt(void);
+static node_t *var_def(void);
+static data_type_t type_opt(void);
+static node_t *return_stmt(void);
+static node_t *expression_opt(void);
+static node_t *assign_or_expr(void);
+static node_t *if_stmt(void);
+static node_t *while_stmt(void);
+static node_t *expr_wrapper(void);
+
+node_t *parse(void) {
+    lexer_init();
+    next_token();
+    node_t *ast_root = start();
+
+    if (tok.type != TOKEN_EOF) {
         syntax_error();
     }
 
     cleanup();
-    return true;
+
+    if (unknown_type) {
+        fprintf(stderr, "Semantic Error on Line %d: unknown data type!\n", unknown_type_line);
+        ast_destroy(ast_root);
+        exit(3); // Return 3
+    }
+
+    return ast_root;
 }
 
-// Start :: Prolog TOKEN_NEWLINE FuncList TOKEN_EOF
-static void start(void) {
+// Start :: Prolog FuncList
+static node_t *start(void) {
     prolog();
-    expect(TOKEN_NEWLINE);
-    func_list();
+    return func_list();
 }
 
-// Prolog :: TOKEN_IMPORT TOKEN_IDENTIFIER TOKEN_DOT? TOKEN_MULTIPLICATION
+// Prolog :: TOKEN_IMPORT "ifj26" TOKEN_DOT TOKEN_MULTIPLICATION TOKEN_NEWLINE
 static void prolog(void) {
     expect(TOKEN_IMPORT);
-    expect(TOKEN_IDENTIFIER);
+    if (tok.type != TOKEN_IDENTIFIER || strcmp(tok.value.v_string, "ifj26") != 0) {
+        syntax_error();
+    }
+    free(tok.value.v_string);
+    next_token();
     expect(TOKEN_DOT);
     expect(TOKEN_MULTIPLICATION);
+    expect(TOKEN_NEWLINE);
 }
 
 // FuncList :: FuncDef FuncList | eps
-static void func_list(void) {
-    while (current_token.type == TOKEN_MAIN_ANNOTATION || current_token.type == TOKEN_DEF) {
-        func_def();
+static node_t *func_list(void) {
+    node_t *first = NULL;
+    node_t *last = NULL;
+
+    while (tok.type == TOKEN_MAIN_ANNOTATION || tok.type == TOKEN_DEF) {
+        node_t *fn = func_def();
+        if (first == NULL) {
+            first = fn;
+        } else {
+            last->next = fn;
+        }
+        last = fn;
     }
+
+    return first;
 }
 
 // FuncDef :: MainOpt TOKEN_DEF TOKEN_IDENTIFIER TOKEN_LEFT_PAREN ParamList TOKEN_RIGHT_PAREN ReturnTypeOpt TOKEN_ASSIGN FuncBody
-static void func_def(void) {
-    main_opt();
+static node_t *func_def(void) {
+    bool is_main = main_opt();
     expect(TOKEN_DEF);
 
-    if (current_token.type != TOKEN_IDENTIFIER) {
-        syntax_error();
-    }
-    
-    htab_item_t *func_item = htab_lookup_add(global_symtable, current_token.value.v_string);
-    func_item->is_function = true;
-    next_token();
+    char *func_name = expect_identifier();
+    node_t *func = ast_create_func(func_name, TYPE_NONE, is_main);
+    free(func_name);
 
     expect(TOKEN_LEFT_PAREN);
-    param_list();
+    param_list(func);
     expect(TOKEN_RIGHT_PAREN);
 
-    return_type_opt();
+    func->data_type = return_type_opt();
 
     expect(TOKEN_ASSIGN);
-    func_body();
+    func->right = func_body();
+
+    return func;
 }
 
 // MainOpt :: TOKEN_MAIN_ANNOTATION NewlineOpt | eps
-static void main_opt(void) {
-    if (current_token.type == TOKEN_MAIN_ANNOTATION) {
+static bool main_opt(void) {
+    if (tok.type == TOKEN_MAIN_ANNOTATION) {
         next_token();
         newline_opt();
+        return true;
     }
+    return false;
 }
 
 // NewlineOpt :: TOKEN_NEWLINE | eps
 static void newline_opt(void) {
-    if (current_token.type == TOKEN_NEWLINE) {
+    if (tok.type == TOKEN_NEWLINE) {
         next_token();
     }
 }
 
 // ReturnTypeOpt :: TOKEN_COLON Type | eps
-static void return_type_opt(void) {
-    if (current_token.type == TOKEN_COLON) {
+static data_type_t return_type_opt(void) {
+    if (tok.type == TOKEN_COLON) {
         next_token();
-        type();
+        return type();
     }
+    return TYPE_NONE;
 }
 
-// Type :: TOKEN_INT | TOKEN_DOUBLE | TOKEN_STRING | TOKEN_UNIT
+// Type :: TOKEN_INT | TOKEN_DOUBLE | TOKEN_STRING | TOKEN_UNIT | TOKEN_IDENTIFIER (chyba 3)
 static data_type_t type(void) {
-    data_type_t t;
-    switch (current_token.type) {
+    data_type_t t = TYPE_NONE;
+    switch (tok.type) {
         case TOKEN_INT:    t = TYPE_INT; break;
         case TOKEN_DOUBLE: t = TYPE_DOUBLE; break;
         case TOKEN_STRING: t = TYPE_STR; break;
         case TOKEN_UNIT:   t = TYPE_UNIT; break;
+        case TOKEN_IDENTIFIER:
+            if (!unknown_type) {
+                unknown_type = true;
+                unknown_type_line = tok.line_number;
+            }
+            free(tok.value.v_string);
+            break;
         default:           syntax_error();
     }
     next_token();
     return t;
 }
 
-// FuncBody :: Expression TOKEN_NEWLINE | Block
-static void func_body(void) {
-    if (current_token.type == TOKEN_NEWLINE) {
-        block();
-    } else {
-        expr_wrapper();
-        expect(TOKEN_NEWLINE);
-    }
-}
-
-// ParamList :: ParamItem ParamListPrime | eps
-static void param_list(void) {
-    if (current_token.type == TOKEN_IDENTIFIER) {
-        param_item();
-        param_list_prime();
-    }
-}
-
-// ParamListPrime :: TOKEN_COMMA ParamTail | eps
-static void param_list_prime(void) {
-    if (current_token.type == TOKEN_COMMA) {
+// FuncBody :: TOKEN_NEWLINE Block | Expression TOKEN_NEWLINE
+static node_t *func_body(void) {
+    if (tok.type == TOKEN_NEWLINE) {
         next_token();
-        param_tail();
+        return block();
+    } else {
+        node_t *seq = ast_create_seq();
+        ast_append_stmt(seq, expr_wrapper());
+        expect(TOKEN_NEWLINE);
+        return seq;
     }
 }
 
-// ParamTail :: ParamItem ParamListPrime | eps
-static void param_tail(void) {
-    if (current_token.type == TOKEN_IDENTIFIER) {
-        param_item();
-        param_list_prime();
+// ParamList :: eps | ParamItem (TOKEN_COMMA ParamItem)* [TOKEN_COMMA]
+static void param_list(node_t *func) {
+    if (tok.type == TOKEN_RIGHT_PAREN) {
+        return;
+    }
+    while (true) {
+        param_item(func);
+        if (tok.type != TOKEN_COMMA) {
+            return;
+        }
+        next_token();
+        if (tok.type == TOKEN_RIGHT_PAREN && tok.newline_before) {
+            return;
+        }
     }
 }
 
 // ParamItem :: TOKEN_IDENTIFIER TOKEN_COLON Type
-static void param_item(void) {
-    expect(TOKEN_IDENTIFIER);
+static void param_item(node_t *func) {
+    char *param_name = expect_identifier();
     expect(TOKEN_COLON);
-    type();
+    ast_append_param(func, ast_create_param(param_name, type()));
+    free(param_name);
 }
 
-// Block :: TOKEN_NEWLINE TOKEN_INDENT StatementList TOKEN_DEDENT
-static void block(void) {
-    expect(TOKEN_NEWLINE);
+// Block :: TOKEN_INDENT Statement+ TOKEN_DEDENT
+static node_t *block(void) {
     expect(TOKEN_INDENT);
-    statement_list();
-    expect(TOKEN_DEDENT);
+    node_t *seq = ast_create_seq();
+    do {
+        ast_append_stmt(seq, statement());
+    } while (tok.type != TOKEN_DEDENT);
+    next_token();
+    return seq;
 }
 
-// StatementList :: Statement StatementListPrime
-static void statement_list(void) {
-    statement();
-    statement_list_prime();
-}
-
-// StatementListPrime :: Statement StatementListPrime | eps
-static void statement_list_prime(void) {
-    while (current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF) {
-        statement();
-    }
-}
-
-// Statement :: SimpleStmt StmtEnd | IfStmt | WhileStmt
-static void statement(void) {
-    switch (current_token.type) {
+// Statement :: IfStmt | WhileStmt | SimpleStmt StmtEnd
+static node_t *statement(void) {
+    node_t *result;
+    switch (tok.type) {
         case TOKEN_IF:
-            if_stmt();
-            break;
+            return if_stmt();
         case TOKEN_WHILE:
-            while_stmt();
-            break;
+            return while_stmt();
         default:
-            simple_stmt();
+            result = simple_stmt();
             stmt_end();
-            break;
+            return result;
     }
 }
 
-// StmtEnd :: TOKEN_NEWLINE
+// StmtEnd :: TOKEN_NEWLINE | TOKEN_SEMICOLON [TOKEN_NEWLINE]
 static void stmt_end(void) {
-    if (current_token.type == TOKEN_NEWLINE) {
+    if (tok.type == TOKEN_SEMICOLON) {
+        next_token();
+        if (tok.type == TOKEN_NEWLINE) {
+            next_token();
+        }
+    } else if (tok.type == TOKEN_NEWLINE) {
         next_token();
     } else {
         syntax_error();
@@ -255,81 +297,95 @@ static void stmt_end(void) {
 }
 
 // SimpleStmt :: VarDef | ReturnStmt | AssignOrExpr
-static void simple_stmt(void) {
-    if (current_token.type == TOKEN_VAL || current_token.type == TOKEN_VAR) {
-        var_def();
-    } else if (current_token.type == TOKEN_RETURN) {
-        return_stmt();
+static node_t *simple_stmt(void) {
+    if (tok.type == TOKEN_VAL || tok.type == TOKEN_VAR) {
+        return var_def();
+    } else if (tok.type == TOKEN_RETURN) {
+        return return_stmt();
     } else {
-        assign_or_expr();
+        return assign_or_expr();
     }
 }
 
 // VarDef :: (TOKEN_VAL | TOKEN_VAR) TOKEN_IDENTIFIER TypeOpt TOKEN_ASSIGN Expression
-static void var_def(void) {
-    bool is_mut = (current_token.type == TOKEN_VAR);
+static node_t *var_def(void) {
+    bool is_mut = (tok.type == TOKEN_VAR);
     next_token();
 
-    if (current_token.type != TOKEN_IDENTIFIER) {
-        syntax_error();
-    }
-    htab_item_t *var_item = htab_lookup_add(global_symtable, current_token.value.v_string);
-    var_item->is_mutable = is_mut;
-    var_item->is_function = false;
-    next_token();
-
-    type_opt();
+    char *var_name = expect_identifier();
+    data_type_t var_type = type_opt();
     expect(TOKEN_ASSIGN);
-    expr_wrapper();
+    node_t *init_expr = expr_wrapper();
+    node_t *def = is_mut ? ast_create_var_def(var_name, var_type, init_expr)
+                         : ast_create_val_def(var_name, var_type, init_expr);
+    free(var_name);
+    return def;
 }
 
 // TypeOpt :: TOKEN_COLON Type | eps
-static void type_opt(void) {
-    if (current_token.type == TOKEN_COLON) {
+static data_type_t type_opt(void) {
+    if (tok.type == TOKEN_COLON) {
         next_token();
-        type();
+        return type();
     }
+    return TYPE_NONE;
 }
 
 // ReturnStmt :: TOKEN_RETURN ExpressionOpt
-static void return_stmt(void) {
+static node_t *return_stmt(void) {
     next_token();
-    expression_opt();
+    return ast_create_return(expression_opt());
 }
 
 // ExpressionOpt :: Expression | eps
-static void expression_opt(void) {
-    if (current_token.type != TOKEN_NEWLINE &&
-        current_token.type != TOKEN_DEDENT && 
-        current_token.type != TOKEN_EOF) {
-        expr_wrapper();
+static node_t *expression_opt(void) {
+    if (tok.type != TOKEN_NEWLINE &&
+        tok.type != TOKEN_SEMICOLON &&
+        tok.type != TOKEN_DEDENT &&
+        tok.type != TOKEN_EOF) {
+        return expr_wrapper();
     }
+    return NULL;
 }
 
-// AssignOrExpr :: Expression
-static void assign_or_expr(void) {
-    expr_wrapper();
+// AssignOrExpr :: TOKEN_IDENTIFIER TOKEN_ASSIGN Expression | Expression
+static node_t *assign_or_expr(void) {
+    if (tok.type == TOKEN_IDENTIFIER && peek_token().type == TOKEN_ASSIGN) {
+        char *var_name = tok.value.v_string;
+        next_token();
+        next_token();
+        node_t *rhs = expr_wrapper();
+        node_t *assign = ast_create_assign(var_name, rhs);
+        free(var_name);
+        return assign;
+    }
+    return expr_wrapper();
 }
 
-// IfStmt :: TOKEN_IF Expression TOKEN_THEN Block TOKEN_ELSE Block
-static void if_stmt(void) {
+// IfStmt :: TOKEN_IF Expression TOKEN_THEN TOKEN_NEWLINE Block TOKEN_ELSE TOKEN_NEWLINE Block
+static node_t *if_stmt(void) {
     next_token();
-    expr_wrapper();
+    node_t *cond = expr_wrapper();
     expect(TOKEN_THEN);
-    block();
+    expect(TOKEN_NEWLINE);
+    node_t *then_block = block();
     expect(TOKEN_ELSE);
-    block();
+    expect(TOKEN_NEWLINE);
+    node_t *else_block = block();
+    return ast_create_branch(cond, then_block, else_block);
 }
 
-// WhileStmt :: TOKEN_WHILE Expression TOKEN_DO Block
-static void while_stmt(void) {
+// WhileStmt :: TOKEN_WHILE Expression TOKEN_DO TOKEN_NEWLINE Block
+static node_t *while_stmt(void) {
     next_token();
-    expr_wrapper();
+    node_t *cond = expr_wrapper();
     expect(TOKEN_DO);
-    block();
+    expect(TOKEN_NEWLINE);
+    node_t *body_block = block();
+    return ast_create_while(cond, body_block);
 }
 
 // Most medzi parser.c a precedence.c
-static void expr_wrapper(void) {
-    parse_expr();
+static node_t *expr_wrapper(void) {
+    return parse_expr();
 }

@@ -23,12 +23,6 @@
  *  - semantika vyplni data_type u kazdeho vyrazu a u N_VAL_DEF, N_VAR_DEF, N_FUNC
  *  - promenne maji unikatni jmena v ramci funkce (DEFVARy jsou na zacatku funkce)
  *
- * AI: portovani na node_t z ast.h, konverze Int->Double, volani uzivatelskych funkci 
- *     a DEFVARy na zacatku funkce
- *     doplnil Claude (Anthropic).
- *     Prompt: "tento strom vytvoril kolega, je dobrej? uprav muj generator.c at s tim
- *     funguje pripadne" a "udelej to znovu a nechej moje komentare, nic moc nepridavej
- *     dokud to neni extra nutne"
  */
 #include "generator.h"
 

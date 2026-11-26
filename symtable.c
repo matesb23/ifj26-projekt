@@ -134,6 +134,9 @@ void scopes_free(scopes_t *scopes) {
     scopes_init(scopes);
 }
 
+/*
+*Přidá novou prázdnou tabulku
+*/
 void scopes_push(scopes_t *scopes) {
     if (scopes->count == scopes->capacity) {
         int capacity = scopes->capacity == 0 ? 8 : scopes->capacity * 2;
@@ -153,6 +156,9 @@ void scopes_pop(scopes_t *scopes) {
         symtable_free(scopes->tables[--scopes->count]);
 }
 
+/*
+ *Hledá jméno od nejhlubšího bloku
+ */
 symbol_t *scopes_find(const scopes_t *scopes, const char *name) {
     for (int i = scopes->count - 1; i >= 0; i--) {
         symbol_t *symbol = symtable_find(scopes->tables[i], name);
@@ -162,6 +168,9 @@ symbol_t *scopes_find(const scopes_t *scopes, const char *name) {
     return NULL;
 }
 
+/*
+ *Vloží symbol do nejhlubšího bloku
+ */
 symbol_t *scopes_insert(scopes_t *scopes, const char *name, symbol_kind_t kind) {
     return symtable_insert(scopes->tables[scopes->count - 1], name, kind);
 }

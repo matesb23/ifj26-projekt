@@ -66,6 +66,9 @@ static const struct {
 
 static void analyze_function(func_info_t *func);
 
+/*
+ *Vypíše sémantickou chybu
+ */
 _Noreturn static void sem_error(int code, const char *format, ...) {
     va_list args;
     va_start(args, format);
@@ -87,6 +90,9 @@ static void *xrealloc(void *ptr, size_t size) {
     return p;
 }
 
+/*
+ *Vrátí jméno uložené v node tk val
+ */
 static const char *name_of(const node_t *node) {
     return node->token.value.v_string;
 }
@@ -106,12 +112,18 @@ static bool is_number(data_type_t type) {
     return type == TYPE_INT || type == TYPE_DOUBLE;
 }
 
+/*
+ *Zjistí jestli jde hodnota typu actual použít jako expected
+ */
 static bool compatible(data_type_t actual, data_type_t expected) {
     if (actual == TYPE_BOOL)
         return false;
     return actual == expected || (actual == TYPE_INT && expected == TYPE_DOUBLE);
 }
 
+/*
+ *Najde fci podle jména
+ */
 static func_info_t *find_function(const char *name) {
     symbol_t *sym = symtable_find(functions, name);
     if (sym == NULL)
@@ -123,6 +135,9 @@ static func_info_t *find_function(const char *name) {
     return NULL;
 }
 
+/*
+ *Přidá fci do pole fcí
+ */
 static void add_function(symbol_t *sym, node_t *node, bool explicit_type) {
     if (func_count == func_capacity) {
         func_capacity = func_capacity == 0 ? 16 : func_capacity * 2;
@@ -135,6 +150,9 @@ static void add_function(symbol_t *sym, node_t *node, bool explicit_type) {
     func_count++;
 }
 
+/*
+ *Zapamatuje si kontext, aby šel uvolnit i po chybě -> longjmp
+ */
 static void push_active(context_t *ctx) {
     if (active_count == active_capacity) {
         active_capacity = active_capacity == 0 ? 8 : active_capacity * 2;
@@ -177,6 +195,9 @@ static void assign_unique_name(context_t *ctx, symbol_t *sym, node_t *node) {
 
 static data_type_t check_expr(context_t *ctx, node_t *node);
 
+/*
+ *Kontrola volání fce: existence, počet a argumenty
+ */
 static data_type_t check_call(context_t *ctx, node_t *call) {
     const char *name = name_of(call);
     func_info_t *func = find_function(name);
@@ -207,6 +228,9 @@ static data_type_t check_call(context_t *ctx, node_t *call) {
     return func->sym->type;
 }
 
+/*
+ *Kontrola výrazu, vrací jeho typ a zapíše ho do uzlu
+ */
 static data_type_t check_expr(context_t *ctx, node_t *node) {
     data_type_t type = TYPE_NONE;
 
@@ -284,10 +308,16 @@ static void check_condition(context_t *ctx, node_t *condition, const char *where
 
 static block_result_t check_block(context_t *ctx, node_t *seq);
 
+/*
+ *Výsledek bloku typu Unit
+ */
 static block_result_t unit_result(void) {
     return (block_result_t){TYPE_UNIT, false, true, false};
 }
 
+/*
+ *Kontrola definice val / var
+ */
 static void check_definition(context_t *ctx, node_t *def) {
     const char *name = name_of(def->left);
     data_type_t init = check_expr(ctx, def->right);
@@ -314,6 +344,9 @@ static void check_definition(context_t *ctx, node_t *def) {
     def->left->data_type = type;
 }
 
+/*
+ *Kontrola přiřazení, proměnná musí existovat
+ */
 static void check_assign(context_t *ctx, node_t *assign) {
     const char *name = name_of(assign->left);
     symbol_t *sym = scopes_find(&ctx->scopes, name);
@@ -329,6 +362,9 @@ static void check_assign(context_t *ctx, node_t *assign) {
     rename_node(assign->left, sym->unique_name);
 }
 
+/*
+ *Kontrola return
+ */
 static void check_return(context_t *ctx, node_t *ret) {
     func_info_t *func = ctx->func;
     if (!func->explicit_type)
@@ -346,6 +382,9 @@ static void check_return(context_t *ctx, node_t *ret) {
         sem_error(6, "funkce '%s' vraci %s, return ma typ %s", func->sym->name, type_name(expected), type_name(value));
 }
 
+/*
+ *Kontrola jednoho příkazu
+ */
 static block_result_t check_statement(context_t *ctx, node_t *stmt) {
     switch (stmt->type) {
         case N_VAL_DEF:
@@ -393,6 +432,9 @@ static block_result_t check_statement(context_t *ctx, node_t *stmt) {
     }
 }
 
+/*
+ *Kontrola bloku v rozsahu
+ */
 static block_result_t check_block(context_t *ctx, node_t *seq) {
     block_result_t result = unit_result();
     scopes_push(&ctx->scopes);
@@ -402,6 +444,9 @@ static block_result_t check_block(context_t *ctx, node_t *seq) {
     return result;
 }
 
+/*
+ *Kontrola těla fce
+ */
 static void analyze_function(func_info_t *func) {
     if (func->state == CHECKED)
         return;
@@ -464,6 +509,9 @@ static void analyze_function(func_info_t *func) {
     func->state = CHECKED;
 }
 
+/*
+ *Vloží fce do tabulky, kontrola main
+ */
 static void declare_functions(node_t *program) {
     for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++) {
         symbol_t *sym = symtable_insert(functions, builtins[i].name, SYM_FUNC);
@@ -499,6 +547,9 @@ static void declare_functions(node_t *program) {
         sem_error(3, "chybi funkce s anotaci @main");
 }
 
+/*
+ *Dá se z uzlu dá voláním dostat do fce target
+ */
 static bool reaches(node_t *node, func_info_t *target, bool *visited) {
     for (; node != NULL; node = node->next) {
         if (node->type == N_CALL) {
@@ -521,6 +572,9 @@ static bool reaches(node_t *node, func_info_t *target, bool *visited) {
     return false;
 }
 
+/*
+ *Kontrola rekurzivní fce, musí mít napsaný návratový typ
+ */
 static void check_recursion(void) {
     for (int i = 0; i < func_count; i++) {
         if (funcs[i].node == NULL || funcs[i].explicit_type)

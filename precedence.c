@@ -21,6 +21,9 @@ static const char table[PREC_TABLE_SIZE][PREC_TABLE_SIZE] = {
     /* $   */   { '<', '<', '<', '<', '<', '<', ' ', '<', ' ' },
 };
 
+/*
+ *Vytvoří list stromu pro operand
+ */
 static node_t *make_operand_node(stack_item_t *item) {
     if (item->node != NULL)
         return item->node;
@@ -38,6 +41,9 @@ static node_t *make_operand_node(stack_item_t *item) {
     return literal;
 }
 
+/*
+ *Uvolní rozpracované podstromy a zásobník
+ */
 _Noreturn static void trigger_syntax_error(expr_stack_t *stack) {
     for (int i = 0; i < stack->size; i++)
         ast_destroy(stack->items[i].node);
@@ -45,6 +51,9 @@ _Noreturn static void trigger_syntax_error(expr_stack_t *stack) {
     syntax_error();
 }
 
+/*
+ *Přiřadí vstupnímu tokenu kategorii dle tabulky
+ */
 static prec_symbol_t categorize_incoming_token(const expr_stack_t *stack, int paren_depth) {
     prec_symbol_t last = stack->items[stack->size - 1].symbol;
     bool operand_expected = last != PS_ID && last != PS_RPAR && last != PS_E;
@@ -78,10 +87,16 @@ static prec_symbol_t categorize_incoming_token(const expr_stack_t *stack, int pa
     }
 }
 
+/*
+ *Je op binarní
+ */
 static bool is_two_sided_operator(prec_symbol_t symbol) {
     return symbol == PS_MULDIV || symbol == PS_ADDSUB || symbol == PS_REL || symbol == PS_EQ;
 }
 
+/*
+ *Zpracuje volání fce
+ */
 static node_t *parse_call(void) {
     node_t *call = ast_create_call(tok.value.v_string);
     free(tok.value.v_string);
@@ -141,6 +156,9 @@ static void reduce(expr_stack_t *stack) {
     stack->items[stack->size - 1].node = result;
 }
 
+/*
+ *Precedenční analýza od aktuálního tokenu, vrací strom výrazu
+ */
 node_t *parse_expr(void) {
     expr_stack_t stack;
     initialize_stack(&stack);

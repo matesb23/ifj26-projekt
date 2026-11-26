@@ -4,7 +4,7 @@
  * Popis:   Generator kódu IFJcode26. Pruchod AST do hloubky (DFS):
  *          u vyrazu nejdrvv levy a pravy podstrom, pak operator,
  *          takze vysledek kazdeho podvyrazu skonci na datovém zzsobniku.
- * Autoři:  xbalcam00, Matěj Balcar
+ * Autor:  xbalcam00, Matěj Balcar
  *
  * Domluvene konvence:
  *  - hodnota vyrazu je vzdy na vrcholu datoveho zasobniku

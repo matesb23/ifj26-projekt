@@ -1,0 +1,324 @@
+\documentclass[a4paper,11pt]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[czech]{babel}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[section]{placeins}
+\usepackage{needspace}
+\usepackage{tikz}
+\usepackage[hidelinks]{hyperref} 
+\usetikzlibrary{automata,positioning,arrows.meta,shapes.geometric,calc}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+
+
+\widowpenalty=10000
+\clubpenalty=10000
+\displaywidowpenalty=10000
+\emergencystretch=3em 
+
+\newcommand{\tk}[1]{\texttt{#1}}
+
+
+\newenvironment{celek}
+  {\par\noindent\begin{minipage}{\linewidth}\setlength{\parskip}{0.5em}}
+  {\end{minipage}\par}
+
+\newcommand{\sekce}[1]{\needspace{8\baselineskip}\section{#1}}
+\newcommand{\podsekce}[1]{\needspace{8\baselineskip}\subsection{#1}}
+
+\begin{document}
+
+%--------------------------------------------------------------------
+% Titulní strana
+%--------------------------------------------------------------------
+\begin{titlepage}
+\centering
+\vspace*{1cm}
+\includegraphics[width=0.8\textwidth]{logo_fit}
+
+\vspace{3cm}
+
+{\large\bfseries Dokumentace projektu}\\[0.4em]
+{\large Implementace překladače jazyka IFJ26}\\[0.4em]
+Tým \tk{xbalcam00}, varianta vv-BVS/TRP-izp\\
+Implementovaná rozšíření: \textbf{FUNEXP}\\[0.4em]
+Git: \url{https://github.com/matesb23/ifj26-projekt}
+
+\vspace{1.5cm}
+\today
+
+\vspace{1cm}
+\begin{tabular}{@{}llllr@{}}
+\textbf{Vedoucí týmu:} & \textbf{Matěj Balcar}  & \tk{xbalcam00} & 230642 & 25~\% \\
+Členové týmu:          & Martina Steinmetzová   & \tk{xsteinm00} & 282013 & 25~\% \\
+                       & Juraj Doležal          & \tk{xdolezj00} & 281689 & 25~\% \\
+                       & Dominik Borufka        & \tk{xborufd00} & 282619 & 25~\% \\
+\end{tabular}
+
+\end{titlepage}
+
+\tableofcontents
+\clearpage
+
+%--------------------------------------------------------------------
+\sekce{Rozdělení práce a spolupráce v týmu}
+\label{sec:prace}
+
+\subsection{Rozdělení práce}
+
+\begin{celek}
+\begin{itemize}[nosep]
+    \item \textbf{Martina Steinmetzová} -- lexikální analyzátor (\tk{scanner.c}, \tk{dyn\_string.c}), zpracování odsazení a komentářů.
+    \item \textbf{Matěj Balcar} -- generátor kódu IFJcode26 (\tk{generator.c}), dokumentace.
+    \item \textbf{Juraj Doležal} -- syntaktický analyzátor shora dolů (\tk{parser.c}).
+    \item \textbf{Dominik Borufka} -- abstraktní syntaktický strom (\tk{ast.c}), tabulka symbolů (\tk{symtable.c}), sémantická analýza (\tk{semantic.c}) a precedenční analýza výrazů včetně rozšíření \tk{FUNEXP} (\tk{precedence.c}, \tk{precedence\_stack.c}).
+    \item \textbf{Společně} -- \tk{main.c}, testování.
+\end{itemize}
+\end{celek}
+
+\podsekce{Spolupráce, code review a testování}
+
+\begin{celek}
+\begin{itemize}[nosep]
+    \item Spolupráce: Spolupráce probíhala na discordu. Github změny do hlavní větve schvalovány jedním dalším členem.
+    \item Testování: Autor každé části byl zodpovědný za její otestování.
+    \item Styl formátování kódu: \tk{snake\_case} jmenování proměnných, komentáře v češtině.
+\end{itemize}
+\end{celek}
+
+%--------------------------------------------------------------------
+\sekce{Architektura překladače}
+
+Překladač je jednoprůchodový na úrovni syntaxe (vstup se čte a převádí na AST) a následně dvě další fáze procházejí AST. Vstupní program se čte ze standardního vstupu, výsledný kód IFJcode26 se vypisuje na standardní výstup. Postup řídí funkce \tk{main} (\tk{main.c}): \tk{parse()} $\rightarrow$ \tk{semantic\_analyze()} $\rightarrow$ \tk{codegen\_program()}. Při chybě se překladač ukončí s příslušným návratovým kódem (1 lexikální, 2 syntaktická, 3--7 sémantické, 99 interní chyba).
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth,height=0.75\textheight,keepaspectratio]{schema_prekladace}
+\caption{Blokové schéma překladače. Plné šipky zobrazují datové toky, čárkované použití pomocných modulů.}
+\label{fig:arch}
+\end{figure}
+
+\textbf{Popis toků dat.} Scanner čte znaky ze \tk{stdin} a po jednom vrací strukturu \tk{token\_t} (typ, hodnota, číslo řádku). Parser tokeny získává voláním \tk{next\_token()} a \tk{peek\_token()} a staví AST tvořené uzly \tk{node\_t} (spojové seznamy přes \tk{next}, potomci \tk{left}, \tk{right}, \tk{third}). Výrazy parser předává precedenční analýze: ta pracuje nad stejným proudem tokenů, vlastní zásobník \tk{stack\_item\_t} a vrací kořen podstromu výrazu. Sémantická analýza prochází celý AST, doplňuje datové typy do uzlů (\tk{data\_type}) a přejmenovává proměnné na jednoznačná jména; využívá tabulky symbolů. Generátor kódu prochází anotovaný AST do hloubky a produkuje IFJcode26 postavený na datovém zásobníku.
+
+%--------------------------------------------------------------------
+\clearpage
+\sekce{Lexikální analýza}
+
+Lexikální analyzátor je implementován jako konečný automat (funkce \tk{get\_next\_token} v \tk{scanner.c}, stav je uložen v typu \tk{lex\_state\_t}). Diagramy na obrázcích~\ref{fig:fsm-id}--\ref{fig:fsm-op} jsou zjednodušené: stavy zpracovávající podtržítka v číslech, přípony \tk{D}/\tk{d} a jednoznakové operátory jsou sloučeny.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.4\textwidth]{identifikator}
+\caption{Konečný automat: identifikátory a klíčová slova.}
+\label{fig:fsm-id}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth,height=0.4\textheight,keepaspectratio]{numbers}
+\caption{Konečný automat: čísla.}
+\label{fig:fsm-num}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth,height=0.4\textheight,keepaspectratio]{retezec}
+\caption{Konečný automat: řetězce.}
+\label{fig:fsm-str}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth,height=0.4\textheight,keepaspectratio]{komentare}
+\caption{Konečný automat: komentáře.}
+\label{fig:fsm-com}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth,height=0.4\textheight,keepaspectratio]{operator}
+\caption{Konečný automat: operátory, oddělovače a \tk{@main}.}
+\label{fig:fsm-op}
+\end{figure}
+
+\begin{celek}
+\textbf{Odchylky od standardního modelu konečného automatu:}
+\begin{itemize}[nosep]
+    \item \textbf{Odsazení.} Na začátku každého řádku automat přejde do stavu \tk{STATE\_INDENTATION}, spočítá mezery (tabulátor je chyba) a porovná je se zásobníkem úrovní odsazení. Podle výsledku vrací \tk{TOKEN\_INDENT} nebo jeden či více \tk{TOKEN\_DEDENT} (zbývající se uchovávají v čítači \tk{pending\_dedents}). Odsazení, které neodpovídá žádné dřívější úrovni, je lexikální chyba. Prázdné řádky a řádky s komentářem se přeskakují.
+    \item \textbf{Konec řádku.} Je-li hloubka závorek nulová, vrací scanner \tk{TOKEN\_NEWLINE}; uvnitř závorek se konec řádku ignoruje, takže výraz a seznam argumentů mohou pokračovat na dalším řádku.
+    \item \textbf{Klíčová slova} se nerozpoznávají samostatnými stavy, ale porovnáním načteného identifikátoru s tabulkou klíčových slov. Rezervovaná slova, která jazyk nepoužívá (např.\ \tk{class}, \tk{for}), jsou lexikální chyba.
+    \item \textbf{Anotace} \tk{@main} se čte pevným čtyřznakovým předvýhledem a za ní nesmí následovat alfanumerický znak.
+    \item \textbf{Víceřádkové řetězce} (\tk{"""..."""}) a \textbf{vnořené blokové komentáře} jsou řešeny čítačem hloubky zanoření (\tk{full\_block\_com}).
+    \item Hodnoty literálů se převádějí až v koncových stavech (\tk{atoi}, \tk{strtod}); escape sekvence v řetězcích se zpracovávají přímo v automatu.
+\end{itemize}
+\end{celek}
+
+%--------------------------------------------------------------------
+\clearpage
+\sekce{Syntaktická analýza}
+
+Syntaktický analyzátor (\tk{parser.c}) je rekurzivní sestup podle LL-gramatiky; každému neterminálu odpovídá jedna funkce. Výrazy se zpracovávají precedenční syntaktickou analýzou zdola nahoru (\tk{precedence.c}). Obě části jsou propojeny funkcí \tk{expr\_wrapper()}. LL-gramatika je v tabulce~\ref{tab:ll}.
+
+\begin{table}[!htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.05}
+\begin{tabular}{r l c l}
+\toprule
+1 & \textit{Start} & $\rightarrow$ & \textit{Prolog} \texttt{TOKEN\_NEWLINE} \textit{FuncList} \texttt{TOKEN\_EOF} \\
+2 & \textit{Prolog} & $\rightarrow$ & \texttt{TOKEN\_IMPORT} \texttt{TOKEN\_IDENTIFIER} \texttt{TOKEN\_DOT} \texttt{TOKEN\_MULTIPLICATION} \\
+3 & \textit{FuncList} & $\rightarrow$ & \textit{FuncDef} \textit{FuncList} \\
+4 & \textit{FuncList} & $\rightarrow$ & $\varepsilon$ \\
+5 & \textit{FuncDef} & $\rightarrow$ & \textit{MainOpt} \texttt{TOKEN\_DEF} \texttt{TOKEN\_IDENTIFIER} \texttt{TOKEN\_LEFT\_PAREN} \textit{ParamList} \\
+  &                 &               & \quad \texttt{TOKEN\_RIGHT\_PAREN} \textit{ReturnTypeOpt} \texttt{TOKEN\_ASSIGN} \textit{FuncBody} \\
+6 & \textit{MainOpt} & $\rightarrow$ & \texttt{TOKEN\_MAIN\_ANNOTATION} \textit{NewlineOpt} \\
+7 & \textit{MainOpt} & $\rightarrow$ & $\varepsilon$ \\
+8 & \textit{NewlineOpt} & $\rightarrow$ & \texttt{TOKEN\_NEWLINE} \\
+9 & \textit{NewlineOpt} & $\rightarrow$ & $\varepsilon$ \\
+10 & \textit{ReturnTypeOpt} & $\rightarrow$ & \texttt{TOKEN\_COLON} \textit{Type} \\
+11 & \textit{ReturnTypeOpt} & $\rightarrow$ & $\varepsilon$ \\
+12 & \textit{Type} & $\rightarrow$ & \texttt{TOKEN\_INT} \\
+13 & \textit{Type} & $\rightarrow$ & \texttt{TOKEN\_DOUBLE} \\
+14 & \textit{Type} & $\rightarrow$ & \texttt{TOKEN\_STRING} \\
+15 & \textit{Type} & $\rightarrow$ & \texttt{TOKEN\_UNIT} \\
+16 & \textit{Type} & $\rightarrow$ & \texttt{TOKEN\_IDENTIFIER} \\
+17 & \textit{FuncBody} & $\rightarrow$ & \textit{Expression} \texttt{TOKEN\_NEWLINE} \\
+18 & \textit{FuncBody} & $\rightarrow$ & \textit{Block} \\
+19 & \textit{ParamList} & $\rightarrow$ & \textit{ParamItem} \textit{ParamListPrime} \\
+20 & \textit{ParamList} & $\rightarrow$ & $\varepsilon$ \\
+21 & \textit{ParamListPrime} & $\rightarrow$ & \texttt{TOKEN\_COMMA} \textit{ParamTail} \\
+22 & \textit{ParamListPrime} & $\rightarrow$ & $\varepsilon$ \\
+23 & \textit{ParamTail} & $\rightarrow$ & \textit{ParamItem} \textit{ParamListPrime} \\
+24 & \textit{ParamTail} & $\rightarrow$ & $\varepsilon$ \\
+25 & \textit{ParamItem} & $\rightarrow$ & \texttt{TOKEN\_IDENTIFIER} \texttt{TOKEN\_COLON} \textit{Type} \\
+26 & \textit{Block} & $\rightarrow$ & \texttt{TOKEN\_NEWLINE} \texttt{TOKEN\_INDENT} \textit{StatementList} \texttt{TOKEN\_DEDENT} \\
+27 & \textit{StatementList} & $\rightarrow$ & \textit{Statement} \textit{StatementListPrime} \\
+28 & \textit{StatementListPrime} & $\rightarrow$ & \textit{Statement} \textit{StatementListPrime} \\
+29 & \textit{StatementListPrime} & $\rightarrow$ & $\varepsilon$ \\
+30 & \textit{Statement} & $\rightarrow$ & \textit{SimpleStmt} \textit{StmtEnd} \\
+31 & \textit{Statement} & $\rightarrow$ & \textit{IfStmt} \\
+32 & \textit{Statement} & $\rightarrow$ & \textit{WhileStmt} \\
+33 & \textit{StmtEnd} & $\rightarrow$ & \texttt{TOKEN\_NEWLINE} \\
+34 & \textit{StmtEnd} & $\rightarrow$ & \texttt{TOKEN\_SEMICOLON} \textit{NewlineOpt} \\
+35 & \textit{SimpleStmt} & $\rightarrow$ & \textit{VarDef} \\
+36 & \textit{SimpleStmt} & $\rightarrow$ & \textit{ReturnStmt} \\
+37 & \textit{SimpleStmt} & $\rightarrow$ & \textit{AssignOrExpr} \\
+38 & \textit{VarDef} & $\rightarrow$ & \texttt{TOKEN\_VAL} \texttt{TOKEN\_IDENTIFIER} \textit{TypeOpt} \texttt{TOKEN\_ASSIGN} \textit{Expression} \\
+39 & \textit{VarDef} & $\rightarrow$ & \texttt{TOKEN\_VAR} \texttt{TOKEN\_IDENTIFIER} \textit{TypeOpt} \texttt{TOKEN\_ASSIGN} \textit{Expression} \\
+40 & \textit{TypeOpt} & $\rightarrow$ & \texttt{TOKEN\_COLON} \textit{Type} \\
+41 & \textit{TypeOpt} & $\rightarrow$ & $\varepsilon$ \\
+42 & \textit{ReturnStmt} & $\rightarrow$ & \texttt{TOKEN\_RETURN} \textit{ExpressionOpt} \\
+43 & \textit{ExpressionOpt} & $\rightarrow$ & \textit{Expression} \\
+44 & \textit{ExpressionOpt} & $\rightarrow$ & $\varepsilon$ \\
+45 & \textit{AssignOrExpr} & $\rightarrow$ & \texttt{TOKEN\_IDENTIFIER} \texttt{TOKEN\_ASSIGN} \textit{Expression} \\
+46 & \textit{AssignOrExpr} & $\rightarrow$ & \textit{Expression} \\
+47 & \textit{IfStmt} & $\rightarrow$ & \texttt{TOKEN\_IF} \textit{Expression} \texttt{TOKEN\_THEN} \textit{Block} \texttt{TOKEN\_ELSE} \textit{Block} \\
+48 & \textit{WhileStmt} & $\rightarrow$ & \texttt{TOKEN\_WHILE} \textit{Expression} \texttt{TOKEN\_DO} \textit{Block} \\
+\bottomrule
+\end{tabular}
+\caption{LL-gramatika jazyka IFJ26 (bez výrazů).}
+\label{tab:ll}
+\end{table}
+
+\podsekce{Precedenční analýza výrazů}
+
+\begin{celek}
+Výrazy (aritmetické, relační, volání funkcí, závorky, unární \tk{+}/\tk{-}) zpracovává tabulkou řízený analyzátor se zásobníkem (\tk{precedence.c}, \tk{precedence\_stack.c}). Rozlišení unárního a binárního \tk{+}/\tk{-} se provádí podle posledního symbolu na zásobníku (operand očekáván $\Rightarrow$ unární). Pravá závorka bez odpovídající levé ukončuje výraz (je zpracována jako \tk{\$}). Relační operátory jsou neasociativní (prázdná buňka), takže \tk{a < b < c} je syntaktická chyba. Precedenční tabulka:
+
+\begin{center}
+\begin{tabular}{c|ccccccccc}
+ & $u$ & $*\,/$ & $+\,-$ & rel & eq & $($ & $)$ & $i$ & $\$$ \\
+\hline
+$u$    & $<$ & $>$ & $>$ & $>$ & $>$ & $<$ & $>$ & $<$ & $>$ \\
+$*\,/$ & $<$ & $>$ & $>$ & $>$ & $>$ & $<$ & $>$ & $<$ & $>$ \\
+$+\,-$ & $<$ & $<$ & $>$ & $>$ & $>$ & $<$ & $>$ & $<$ & $>$ \\
+rel    & $<$ & $<$ & $<$ &     & $>$ & $<$ & $>$ & $<$ & $>$ \\
+eq     & $<$ & $<$ & $<$ & $<$ &     & $<$ & $>$ & $<$ & $>$ \\
+$($    & $<$ & $<$ & $<$ & $<$ & $<$ & $<$ & $=$ & $<$ &     \\
+$)$    &     & $>$ & $>$ & $>$ & $>$ &     & $>$ &     & $>$ \\
+$i$    &     & $>$ & $>$ & $>$ & $>$ &     & $>$ &     & $>$ \\
+$\$$   & $<$ & $<$ & $<$ & $<$ & $<$ & $<$ &     & $<$ &     \\
+\end{tabular}
+\end{center}
+
+Řádky odpovídají symbolu na vrcholu zásobníku (nejvyššímu terminálu), sloupce vstupnímu symbolu; $u$ je unární operátor, rel $\in\{<,\le,>,\ge\}$, eq $\in\{==,!=\}$, $i$ je operand (identifikátor, literál nebo hotový podstrom volání funkce). Redukce probíhá od značky $<$ podle pravidel $E\to i$, $E\to uE$, $E\to(E)$, $E\to E\,op\,E$ a rovnou vytváří uzly AST.
+\end{celek}
+
+\podsekce{Rozšíření FUNEXP}
+
+Rozšíření \tk{FUNEXP} umožňuje používat volání funkcí jako součást výrazů (např.\ \tk{1 + f(2) * g()}). Implementace v precedenční analýze: narazí-li analyzátor na identifikátor, za kterým následuje \tk{(}, nezpracuje jej jako běžný operand, ale zavolá funkci \tk{parse\_call()}. Ta přečte seznam argumentů, z nichž každý je opět celý výraz (rekurzivní volání \tk{parse\_expr()}), a vrátí uzel \tk{N\_CALL}, který se na zásobník vloží jako hotový operand. Stejným mechanismem je zpracován i literál \tk{()} typu \tk{Unit}. Sémantická analýza ověřuje počet a typy argumentů a odvozuje typ volání z návratového typu funkce (u funkcí bez uvedeného typu analyzuje tělo funkce na vyžádání). Generátor kódu vždy ponechává hodnotu volání na vrcholu datového zásobníku, takže volání lze kombinovat s libovolným operátorem.
+
+%--------------------------------------------------------------------
+\sekce{Sémantická analýza}
+
+\begin{celek}
+Sémantická analýza (\tk{semantic.c}) probíhá nad celým AST po dokončení syntaktické analýzy:
+
+\begin{itemize}[nosep]
+    \item \textbf{Deklarace funkcí} -- nejprve se do globální tabulky vloží vestavěné funkce a všechny uživatelské funkce, takže funkci lze volat dříve, než je v souboru definována. Kontroluje se redefinice, právě jedna funkce s \tk{@main}, bez parametrů a s typem \tk{Unit}.
+    \item \textbf{Obory platnosti} -- zásobník tabulek symbolů (\tk{scopes\_t}), každý blok vytváří novou tabulku. Parametry a konstanty (\tk{val}) jsou neměnné.
+    \item \textbf{Kontrola typů} -- implicitní konverze je pouze \tk{Int}~$\rightarrow$~\tk{Double}; relační operátory vyžadují číselné či řetězcové operandy, rovnost operandy stejného typu; podmínky musí být relační výrazy.
+    \item \textbf{Odvozování typů} -- typ proměnné bez uvedeného typu se odvodí z inicializace; typ funkce bez uvedeného typu se odvodí z posledního příkazu těla. Rekurzivní funkce musí typ uvádět (kontroluje se průchodem grafu volání).
+    \item \textbf{Jednoznačná jména} -- každá proměnná v rámci funkce dostane unikátní jméno (\tk{jmeno\$N}), aby generátor mohl všechny příkazy \tk{DEFVAR} umístit na začátek funkce.
+    \item \textbf{Chyby} -- hlášení se provádí voláním \tk{sem\_error()}, které pomocí \tk{longjmp} vrátí řízení do \tk{semantic\_analyze()}, kde se uvolní paměť a vrátí návratový kód.
+\end{itemize}
+\end{celek}
+
+%--------------------------------------------------------------------
+\sekce{Generování kódu}
+
+\begin{celek}
+Generátor (\tk{generator.c}) prochází anotovaný AST do hloubky. U výrazů se nejprve generuje levý a pravý podstrom a poté instrukce operátoru, takže hodnota každého výrazu zůstává na vrcholu datového zásobníku. Používané konvence:
+
+\begin{itemize}[nosep]
+    \item výraz zanechá na zásobníku právě jednu hodnotu, příkaz nechá zásobník beze změny;
+    \item volající ukládá argumenty zleva doprava, funkce je vyzvedne (\tk{POPS}) od posledního parametru a výsledek ponechá na zásobníku; funkce typu \tk{Unit} vrací \tk{nil@nil};
+    \item lokální proměnné jsou v lokálním rámci, pomocné proměnné \tk{GF@tmp1}--\tk{GF@tmp5} v globálním rámci; \tk{DEFVAR} všech proměnných (včetně vnořených bloků) se generuje na začátku funkce, aby se v cyklu neprováděl opakovaně;
+    \item návěští jsou unikátní díky čítači \tk{label\_count}; \tk{return} skáče na společné návěští na konci funkce;
+    \item konstanty typu \tk{String} se zapisují s escape sekvencemi \tk{\textbackslash xyz} pro znaky s kódem 0--32, 35 a 92, \tk{Double} konstanty ve formátu \tk{\%a};
+    \item vestavěné funkce (\tk{readInt}, \tk{ord}, \tk{subStr} aj.) se generují přímo jako sekvence instrukcí; při chybných mezích \tk{subStr} program končí kódem 40;
+    \item implicitní konverze \tk{Int}~$\rightarrow$~\tk{Double} se provádí instrukcí \tk{INT2FLOATS} všude, kde to vyžaduje cílový typ (operátory, přiřazení, argumenty funkcí, návratová hodnota).
+\end{itemize}
+
+Program začíná voláním funkce označené \tk{@main}, po jejímž návratu následuje \tk{EXIT int@0}; definice všech funkcí jsou umístěny až za tímto příkazem.
+\end{celek}
+
+%--------------------------------------------------------------------
+\sekce{Popis modulů}
+
+\begin{celek}
+\begin{description}[style=nextline,leftmargin=1.5em,itemsep=0.3em]
+    \item[\tk{main.c}] Řídí průchod fázemi překladu a při chybě vrací příslušný návratový kód.
+    \item[\tk{scanner.c/.h}] Lexikální analyzátor implementovaný konečným automatem, včetně zpracování odsazení, komentářů a řetězcových literálů.
+    \item[\tk{dyn\_string.c/.h}] Dynamický řetězec používaný scannerem jako buffer pro rozpoznávané lexémy.
+    \item[\tk{parser.c/.h}] Syntaktický analyzátor metodou rekurzivního sestupu, staví AST a poskytuje \tk{next\_token()}/\tk{peek\_token()}.
+    \item[\tk{precedence.c/.h}] Precedenční syntaktická analýza výrazů včetně volání funkcí (rozšíření \tk{FUNEXP}).
+    \item[\tk{precedence\_stack.c/.h}] Dynamický zásobník symbolů pro precedenční analýzu (vkládání značky $<$, hledání nejvyššího terminálu).
+    \item[\tk{ast.c/.h}] Datová struktura abstraktního syntaktického stromu, konstruktory uzlů a jeho uvolnění.
+    \item[\tk{symtable.c/.h}] Tabulka symbolů (hašovací tabulka s otevřeným adresováním, funkce djb2) a zásobník oborů platnosti.
+    \item[\tk{semantic.c/.h}] Sémantická kontrola, odvozování typů a přejmenování proměnných.
+    \item[\tk{generator.c/.h}] Generátor cílového kódu IFJcode26 ze zásobníkově orientované reprezentace výrazů.
+\end{description}
+\end{celek}
+
+%--------------------------------------------------------------------
+\sekce{Využití prostředků umělé inteligence}
+Umělá inteligence byla použita v souladu se zadáním jako prostředek k lepšímu pochopení zadání a jako podpora při testování a debuggování našeho kódu.
+
+%--------------------------------------------------------------------
+\needspace{8\baselineskip}
+\begin{thebibliography}{9}
+    \bibitem{zadani} \emph{Zadání projektu z předmětů IFJ a IAL, specifikace jazyka IFJ26 a cílového jazyka IFJcode26}. FIT VUT v Brně, 2026.
+    \bibitem{prednasky} \emph{Přednášky a studijní opora předmětu Formální jazyky a překladače (IFJ)}. FIT VUT v Brně.
+\end{thebibliography}
+
+\end{document}
